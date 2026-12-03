@@ -42,6 +42,19 @@ const CELL_TYPE = {
   TRAIL: 2
 };
 
+const HAZARD_TYPE = {
+  STATIONARY: 'stationary',
+  ROTATING: 'rotating',
+  PULSATING: 'pulsating',
+  GUARDIAN: 'guardian'
+};
+
+const HAZARD_PHASE = {
+  DORMANT: 'DORMANT',
+  WARNING: 'WARNING',
+  ACTIVE: 'ACTIVE'
+};
+
 const GAME_STATES = {
   MENU: 'MENU',
   PLAYING: 'PLAYING',
@@ -88,8 +101,9 @@ const LEVELS = [
     id: 1,
     name: 'Amethyst Threshold',
     targetPercent: 72,
-    shardCount: 2,
-    shardSpeed: 135,
+    shardCount: 6,
+    hazards: { guardian: 2, stationary: 2, rotating: 1, pulsating: 1 },
+    shardSpeed: 128,
     nodeCount: 4,
     surgeRate: 2.2,
     accentColor: '#9d5cff'
@@ -98,8 +112,9 @@ const LEVELS = [
     id: 2,
     name: 'Resonance Chamber',
     targetPercent: 75,
-    shardCount: 3,
-    shardSpeed: 158,
+    shardCount: 7,
+    hazards: { guardian: 2, stationary: 2, rotating: 2, pulsating: 1 },
+    shardSpeed: 150,
     nodeCount: 5,
     surgeRate: 2.8,
     accentColor: '#38f2d8'
@@ -108,8 +123,9 @@ const LEVELS = [
     id: 3,
     name: 'Twin Chute Core',
     targetPercent: 78,
-    shardCount: 4,
-    shardSpeed: 175,
+    shardCount: 9,
+    hazards: { guardian: 3, stationary: 2, rotating: 2, pulsating: 2 },
+    shardSpeed: 168,
     nodeCount: 6,
     surgeRate: 3.4,
     accentColor: '#ff5ea8'
@@ -118,8 +134,9 @@ const LEVELS = [
     id: 4,
     name: 'Prism Abyss',
     targetPercent: 80,
-    shardCount: 5,
-    shardSpeed: 192,
+    shardCount: 10,
+    hazards: { guardian: 3, stationary: 3, rotating: 2, pulsating: 2 },
+    shardSpeed: 184,
     nodeCount: 7,
     surgeRate: 4.0,
     accentColor: '#ffd166'
@@ -594,29 +611,60 @@ const LevelManager = {
     }
   },
 
+  pickHazardPosition(existing, minDist = 85) {
+    const padX = CONFIG.CELL_SIZE * 6;
+    const padY = CONFIG.CELL_SIZE * 5;
+    let x = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+    let y = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
+
+    for (let attempt = 0; attempt < 30; attempt++) {
+      x = CONFIG.ARENA_X + padX + Math.random() * (CONFIG.ARENA_WIDTH - padX * 2);
+      y = CONFIG.ARENA_Y + padY + Math.random() * (CONFIG.ARENA_HEIGHT - padY * 2);
+      const tooClose = existing.some((h) => Math.hypot(h.x - x, h.y - y) < minDist);
+      if (!tooClose) break;
+    }
+    return { x, y };
+  },
+
   spawnShards(state, level) {
     state.shards = [];
-    for (let i = 0; i < level.shardCount; i++) {
-      const pad = CONFIG.CELL_SIZE * 5;
-      const x = CONFIG.ARENA_X + pad + Math.random() * (CONFIG.ARENA_WIDTH - pad * 2);
-      const y = CONFIG.ARENA_Y + pad + Math.random() * (CONFIG.ARENA_HEIGHT - pad * 2);
-      const angle = Math.PI * 0.25 + (i * Math.PI) / 2 + (Math.random() - 0.5) * 0.4;
+    const cfg = level.hazards || { guardian: level.shardCount, stationary: 0, rotating: 0, pulsating: 0 };
+
+    const createHazard = (type, index) => {
+      const pos = this.pickHazardPosition(state.shards, type === HAZARD_TYPE.GUARDIAN ? 95 : 88);
+      const angle = Math.PI * 0.25 + (index * Math.PI) / 2 + (Math.random() - 0.5) * 0.45;
       const speed = level.shardSpeed * (0.92 + Math.random() * 0.16);
-      state.shards.push({
-        x,
-        y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        radius: 13,
+      const phaseOffset = (index * 0.65) % 1.8;
+
+      return {
+        type,
+        x: pos.x,
+        y: pos.y,
+        vx: type === HAZARD_TYPE.GUARDIAN ? Math.cos(angle) * speed : 0,
+        vy: type === HAZARD_TYPE.GUARDIAN ? Math.sin(angle) * speed : 0,
+        baseSpeed: speed,
+        radius: type === HAZARD_TYPE.STATIONARY ? 14 : type === HAZARD_TYPE.ROTATING ? 13 : 13,
+        dangerRadius: type === HAZARD_TYPE.STATIONARY ? 24 : type === HAZARD_TYPE.ROTATING ? 34 : 26,
+        bladeLength: 34,
         angle: Math.random() * Math.PI * 2,
-        spinSpeed: (i % 2 === 0 ? 1 : -1) * (1.8 + Math.random() * 1.1),
-        pulseTimer: Math.random() * 2.2,
-        pulseInterval: 2.4,
-        pulseRadius: 0,
-        pulseAlpha: 0,
-        kind: i === level.shardCount - 1 && level.id >= 3 ? 'harmonic' : 'resonant'
-      });
-    }
+        spinSpeed: (index % 2 === 0 ? 1 : -1) * (type === HAZARD_TYPE.ROTATING ? 2.4 : 1.9),
+        phase: HAZARD_PHASE.WARNING,
+        phaseTimer: type === HAZARD_TYPE.GUARDIAN ? 1.4 : 0.6 + phaseOffset,
+        warningDuration: 1.35,
+        activeDuration: type === HAZARD_TYPE.STATIONARY ? 2.3 : type === HAZARD_TYPE.ROTATING ? 2.5 : 2.2,
+        dormantDuration: 1.7,
+        vibration: 0,
+        waves: [],
+        waveSpawnTimer: 0,
+        neutralized: false
+      };
+    };
+
+    let idx = 0;
+    for (let i = 0; i < cfg.guardian; i++) state.shards.push(createHazard(HAZARD_TYPE.GUARDIAN, idx++));
+    for (let i = 0; i < cfg.stationary; i++) state.shards.push(createHazard(HAZARD_TYPE.STATIONARY, idx++));
+    for (let i = 0; i < cfg.rotating; i++) state.shards.push(createHazard(HAZARD_TYPE.ROTATING, idx++));
+    for (let i = 0; i < cfg.pulsating; i++) state.shards.push(createHazard(HAZARD_TYPE.PULSATING, idx++));
   },
 
   initAmbientMotes(state) {
@@ -751,33 +799,84 @@ const CollisionSystem = {
     }
   },
 
+  pointToSegmentDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  },
+
   checkHazardCollisions(state) {
     const player = state.player;
     if (player.invulnTimer > 0 || !player.isTrailing) {
-      return false;
+      return null;
     }
 
     for (let i = 0; i < state.shards.length; i++) {
       const shard = state.shards[i];
-      const hitRadius = shard.radius * 0.86;
-
-      // 1. Direct collision with the exposed boundary wheel
-      const distPlayer = Math.hypot(shard.x - player.px, shard.y - player.py);
-      if (distPlayer < hitRadius + 10) {
-        return true;
+      if (shard.neutralized || shard.phase !== HAZARD_PHASE.ACTIVE) {
+        continue;
       }
 
-      // 2. Collision with any active trail cell
+      const hitRadius = shard.radius * 0.85;
+
+      // 1. Core collision with exposed Boundary Wheel
+      if (Math.hypot(shard.x - player.px, shard.y - player.py) < hitRadius + 10) {
+        return shard;
+      }
+
+      // 2. Core collision with any active trail cell
       for (let t = 0; t < state.trailCells.length; t++) {
         const cell = state.trailCells[t];
         const rx = CONFIG.ARENA_X + cell.gx * CONFIG.CELL_SIZE;
         const ry = CONFIG.ARENA_Y + cell.gy * CONFIG.CELL_SIZE;
         if (this.circleIntersectsRect(shard.x, shard.y, hitRadius, rx, ry, CONFIG.CELL_SIZE, CONFIG.CELL_SIZE)) {
-          return true;
+          return shard;
+        }
+      }
+
+      // 3. Rotating crystal blade collision (3 blades when ACTIVE)
+      if (shard.type === HAZARD_TYPE.ROTATING) {
+        for (let b = 0; b < 3; b++) {
+          const ba = shard.angle + (b * Math.PI * 2) / 3;
+          const bx = shard.x + Math.cos(ba) * shard.bladeLength;
+          const by = shard.y + Math.sin(ba) * shard.bladeLength;
+
+          if (this.pointToSegmentDist(player.px, player.py, shard.x, shard.y, bx, by) < 10) {
+            return shard;
+          }
+          for (let t = 0; t < state.trailCells.length; t++) {
+            const cellCenter = LevelManager.gridToWorldCenter(state.trailCells[t].gx, state.trailCells[t].gy);
+            if (this.pointToSegmentDist(cellCenter.x, cellCenter.y, shard.x, shard.y, bx, by) < 8) {
+              return shard;
+            }
+          }
+        }
+      }
+
+      // 4. Pulsating crystal expanding energy wave collision
+      if (shard.type === HAZARD_TYPE.PULSATING && shard.waves.length > 0) {
+        for (let w = 0; w < shard.waves.length; w++) {
+          const wave = shard.waves[w];
+          if (wave.alpha < 0.35) continue;
+
+          const distPlayer = Math.hypot(shard.x - player.px, shard.y - player.py);
+          if (Math.abs(distPlayer - wave.r) < 6.5) {
+            return shard;
+          }
+          for (let t = 0; t < state.trailCells.length; t++) {
+            const cellCenter = LevelManager.gridToWorldCenter(state.trailCells[t].gx, state.trailCells[t].gy);
+            const distCell = Math.hypot(shard.x - cellCenter.x, shard.y - cellCenter.y);
+            if (Math.abs(distCell - wave.r) < 6) {
+              return shard;
+            }
+          }
         }
       }
     }
-    return false;
+    return null;
   }
 };
 
@@ -810,8 +909,9 @@ const UpdateSystem = {
     this.updateShards(state, dt);
     this.updateChutes(state, dt, dom);
 
-    if (CollisionSystem.checkHazardCollisions(state)) {
-      this.handlePlayerHit(state, dom, 'Trail Shattered!');
+    const hitShard = CollisionSystem.checkHazardCollisions(state);
+    if (hitShard) {
+      this.handlePlayerHit(state, dom, 'Crystal Resonance Hit!', hitShard);
     }
   },
 
@@ -1017,7 +1117,9 @@ const UpdateSystem = {
     const queue = [];
 
     for (let s = 0; s < state.shards.length; s++) {
-      const seed = this.findUnclaimedSeedForShard(state, state.shards[s]);
+      const shard = state.shards[s];
+      if (shard.neutralized || shard.type !== HAZARD_TYPE.GUARDIAN) continue;
+      const seed = this.findUnclaimedSeedForShard(state, shard);
       if (seed) {
         const sIdx = LevelManager.gridIndex(seed.gx, seed.gy);
         if (!reachable[sIdx]) {
@@ -1130,9 +1232,23 @@ const UpdateSystem = {
     state.bestPercentThisRun = Math.max(state.bestPercentThisRun, state.capturedPercent);
     state.dirtyTerritory = true;
 
-    // Ensure shards weren't squeezed inside newly captured cells
+    // Ensure Moving Guardians stay in unclaimed space; neutralize anchored hazards enclosed by territory
     for (let s = 0; s < state.shards.length; s++) {
-      CollisionSystem.ensureShardInUnclaimed(state, state.shards[s]);
+      const shard = state.shards[s];
+      if (shard.neutralized) continue;
+      if (shard.type === HAZARD_TYPE.GUARDIAN) {
+        CollisionSystem.ensureShardInUnclaimed(state, shard);
+      } else {
+        const cell = LevelManager.worldToGrid(shard.x, shard.y);
+        if (state.grid[LevelManager.gridIndex(cell.gx, cell.gy)] === CELL_TYPE.CAPTURED) {
+          shard.neutralized = true;
+          shard.waves = [];
+          state.score += 350;
+          state.chutes.aether.charge = Math.min(100, state.chutes.aether.charge + 10);
+          this.spawnColourfulCrystalBurst(state, shard.x, shard.y, 22);
+          this.spawnFloatingText(state, shard.x, shard.y - 10, '+350 SEALED!', PALETTE.nodeGold);
+        }
+      }
     }
 
     // 4. Score, Crystal Node enclosure, and Chute energy channeling
@@ -1260,19 +1376,83 @@ const UpdateSystem = {
   updateShards(state, dt) {
     for (let i = 0; i < state.shards.length; i++) {
       const shard = state.shards[i];
-      shard.angle += shard.spinSpeed * dt;
-      CollisionSystem.resolveShardBounce(state, shard, dt);
+      if (shard.neutralized) continue;
 
-      // Periodic resonance wave telegraph
-      shard.pulseTimer += dt;
-      if (shard.pulseTimer >= shard.pulseInterval) {
-        shard.pulseTimer = 0;
-        shard.pulseRadius = shard.radius;
-        shard.pulseAlpha = 0.75;
+      shard.phaseTimer -= dt;
+
+      if (shard.type === HAZARD_TYPE.GUARDIAN) {
+        // Guardians warn on spawn before moving & turning dangerous, then patrol continuously
+        if (shard.phase === HAZARD_PHASE.WARNING) {
+          shard.vibration = 3.2;
+          shard.angle += shard.spinSpeed * 1.8 * dt;
+          if (shard.phaseTimer <= 0) {
+            shard.phase = HAZARD_PHASE.ACTIVE;
+            shard.phaseTimer = 4.5 + Math.random() * 2.5;
+            shard.vibration = 0;
+          }
+        } else {
+          shard.angle += shard.spinSpeed * dt;
+          CollisionSystem.resolveShardBounce(state, shard, dt);
+          shard.vibration = shard.phaseTimer < 0.8 ? 2.0 : 0.4;
+
+          // Periodic harmonic ripple from patrolling guardians
+          shard.waveSpawnTimer += dt;
+          if (shard.waveSpawnTimer >= 2.3) {
+            shard.waveSpawnTimer = 0;
+            shard.waves.push({ r: shard.radius, maxR: 46, alpha: 0.72, speed: 44 });
+          }
+          if (shard.phaseTimer <= 0) {
+            shard.phaseTimer = 4.5 + Math.random() * 2.5;
+          }
+        }
+      } else {
+        // Anchored hazards (Stationary, Rotating, Pulsating) cycle: DORMANT -> WARNING -> ACTIVE
+        if (shard.phase === HAZARD_PHASE.DORMANT) {
+          shard.vibration = 0;
+          shard.angle += shard.spinSpeed * 0.35 * dt;
+          if (shard.phaseTimer <= 0) {
+            shard.phase = HAZARD_PHASE.WARNING;
+            shard.phaseTimer = shard.warningDuration;
+          }
+        } else if (shard.phase === HAZARD_PHASE.WARNING) {
+          const warnProgress = 1 - Math.max(0, shard.phaseTimer / shard.warningDuration);
+          shard.vibration = 1.6 + warnProgress * 3.4;
+          shard.angle += shard.spinSpeed * (0.8 + warnProgress * 1.8) * dt;
+          if (shard.phaseTimer <= 0) {
+            shard.phase = HAZARD_PHASE.ACTIVE;
+            shard.phaseTimer = shard.activeDuration;
+            shard.waveSpawnTimer = 0;
+            if (shard.type === HAZARD_TYPE.PULSATING) {
+              shard.waves.push({ r: shard.radius, maxR: 76, alpha: 0.92, speed: 58 });
+            }
+          }
+        } else {
+          // ACTIVE dangerous phase
+          shard.vibration = 1.8;
+          shard.angle += shard.spinSpeed * (shard.type === HAZARD_TYPE.ROTATING ? 1.9 : 1.1) * dt;
+          if (shard.type === HAZARD_TYPE.PULSATING) {
+            shard.waveSpawnTimer += dt;
+            if (shard.waveSpawnTimer >= 0.9) {
+              shard.waveSpawnTimer = 0;
+              shard.waves.push({ r: shard.radius, maxR: 76, alpha: 0.92, speed: 58 });
+            }
+          }
+          if (shard.phaseTimer <= 0) {
+            shard.phase = HAZARD_PHASE.DORMANT;
+            shard.phaseTimer = shard.dormantDuration;
+            shard.vibration = 0;
+          }
+        }
       }
-      if (shard.pulseAlpha > 0) {
-        shard.pulseRadius += 46 * dt;
-        shard.pulseAlpha = Math.max(0, shard.pulseAlpha - 0.85 * dt);
+
+      // Advance animated energy waves
+      for (let w = shard.waves.length - 1; w >= 0; w--) {
+        const wave = shard.waves[w];
+        wave.r += wave.speed * dt;
+        wave.alpha = Math.max(0, 1 - (wave.r - shard.radius) / (wave.maxR - shard.radius));
+        if (wave.r >= wave.maxR || wave.alpha <= 0.02) {
+          shard.waves.splice(w, 1);
+        }
       }
     }
   },
@@ -1312,16 +1492,42 @@ const UpdateSystem = {
     }
   },
 
-  handlePlayerHit(state, dom, reasonText) {
+  spawnColourfulCrystalBurst(state, x, y, count = 28) {
+    const burstColors = ['#00d4ff', '#ff2e88', '#06d6a0', '#ffd166', '#c084fc', '#ffffff'];
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const speed = 75 + Math.random() * 195;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.55 + Math.random() * 0.4,
+        maxLife: 0.95,
+        size: 3.4 + Math.random() * 3.8,
+        angle: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 12,
+        shape: 'crystal',
+        color: burstColors[i % burstColors.length]
+      });
+    }
+  },
+
+  handlePlayerHit(state, dom, reasonText, hitShard = null) {
     const player = state.player;
     AudioSystem.playDamage();
     if (state.settings.screenShake) {
-      state.shakeTimer = 0.35;
-      state.shakeIntensity = 7;
+      state.shakeTimer = 0.38;
+      state.shakeIntensity = 8;
     }
 
-    this.spawnSparkBurst(state, player.px, player.py, PALETTE.surgeRose, 24);
-    this.spawnFloatingText(state, player.px, player.py - 14, reasonText, PALETTE.surgeRose);
+    // Colourful crystal burst animations on hazard impact
+    this.spawnColourfulCrystalBurst(state, player.px, player.py, 30);
+    if (hitShard) {
+      this.spawnColourfulCrystalBurst(state, hitShard.x, hitShard.y, 18);
+    }
+    this.spawnCrystalExpansion(state, player.px, player.py, 0.04, BoundaryWheelSystem.ENERGY_TIERS.prism);
+    this.spawnFloatingText(state, player.px, player.py - 16, reasonText, PALETTE.surgeRose);
 
     // Clear broken trail
     for (let i = 0; i < state.trailCells.length; i++) {
@@ -1409,6 +1615,9 @@ const UpdateSystem = {
       p.y += p.vy * dt;
       p.vx *= 0.97;
       p.vy *= 0.97;
+      if (p.spin) {
+        p.angle += p.spin * dt;
+      }
       p.life -= dt;
       if (p.life <= 0) {
         state.particles.splice(i, 1);
@@ -1935,12 +2144,50 @@ const RenderSystem = {
   renderDangerZones(ctx, state) {
     const pulse = 0.5 + 0.5 * Math.sin(state.elapsedTime * 5.2);
 
-    // Dangerous area aura around each Resonant Crystal Shard over uncaptured tiles
+    // Warning telegraphs & Glowing Danger Zones for each hazard
     for (let i = 0; i < state.shards.length; i++) {
       const s = state.shards[i];
-      const dangerR = 46 + pulse * 6;
+      if (s.neutralized || s.phase === HAZARD_PHASE.DORMANT) continue;
+
+      if (s.phase === HAZARD_PHASE.WARNING) {
+        // Visible warning animation before becoming dangerous
+        const warnProgress = 1 - Math.max(0, s.phaseTimer / s.warningDuration);
+        const warnR = s.dangerRadius + 10;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 183, 3, ${0.10 + warnProgress * 0.16})`;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, warnR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Charging radial warning arc
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, warnR - 3, -Math.PI / 2, -Math.PI / 2 + warnProgress * Math.PI * 2);
+        ctx.stroke();
+
+        // Rotating blade-sweep telegraph for Rotating Shards
+        if (s.type === HAZARD_TYPE.ROTATING) {
+          ctx.strokeStyle = 'rgba(255, 209, 102, 0.45)';
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.4;
+          for (let b = 0; b < 3; b++) {
+            const ba = s.angle + (b * Math.PI * 2) / 3;
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y);
+            ctx.lineTo(s.x + Math.cos(ba) * s.bladeLength, s.y + Math.sin(ba) * s.bladeLength);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+        continue;
+      }
+
+      // ACTIVE Glowing Danger Zone
+      const dangerR = s.dangerRadius + 18 + pulse * 6;
       const grad = ctx.createRadialGradient(s.x, s.y, 6, s.x, s.y, dangerR);
-      grad.addColorStop(0, 'rgba(255, 46, 126, 0.34)');
+      grad.addColorStop(0, 'rgba(255, 46, 126, 0.36)');
       grad.addColorStop(0.65, 'rgba(255, 46, 126, 0.14)');
       grad.addColorStop(1, 'rgba(255, 46, 126, 0)');
       ctx.fillStyle = grad;
@@ -1949,12 +2196,12 @@ const RenderSystem = {
       ctx.fill();
 
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 78, 152, 0.5)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(255, 78, 152, 0.58)';
+      ctx.lineWidth = 1.3;
       ctx.setLineDash([5, 5]);
-      ctx.lineDashOffset = -state.elapsedTime * 20;
+      ctx.lineDashOffset = -state.elapsedTime * 22;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, 34, 0, Math.PI * 2);
+      ctx.arc(s.x, s.y, s.dangerRadius + 8, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -2337,45 +2584,119 @@ const RenderSystem = {
   renderResonantShards(ctx, state) {
     for (let i = 0; i < state.shards.length; i++) {
       const s = state.shards[i];
+      if (s.neutralized) continue;
 
-      // Expanding harmonic resonance wave
-      if (s.pulseAlpha > 0) {
+      const isDormant = s.phase === HAZARD_PHASE.DORMANT;
+      const isWarning = s.phase === HAZARD_PHASE.WARNING;
+
+      // 1. Animated Energy Waves (Pulsating Crystals & Guardians)
+      for (let w = 0; w < s.waves.length; w++) {
+        const wave = s.waves[w];
         ctx.save();
-        ctx.strokeStyle = s.kind === 'harmonic' ? PALETTE.shardViolet : PALETTE.shardMagenta;
-        ctx.globalAlpha = s.pulseAlpha * 0.55;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = s.type === HAZARD_TYPE.PULSATING ? '#ff4fa8' : '#c084fc';
+        ctx.globalAlpha = wave.alpha * 0.78;
+        ctx.lineWidth = s.type === HAZARD_TYPE.PULSATING ? 2.6 : 1.8;
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.pulseRadius, 0, Math.PI * 2);
+        ctx.arc(s.x, s.y, wave.r, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      ctx.save();
-      ctx.translate(s.x, s.y);
-      ctx.rotate(s.angle);
+      // 2. Crystal Vibration Effect during WARNING & ACTIVE phases
+      const vibX = s.vibration > 0 ? (Math.random() - 0.5) * s.vibration * 2 : 0;
+      const vibY = s.vibration > 0 ? (Math.random() - 0.5) * s.vibration * 2 : 0;
 
-      const primary = s.kind === 'harmonic' ? '#c084fc' : PALETTE.shardMagenta;
-      const core = s.kind === 'harmonic' ? '#f5d0fe' : '#ffd1e8';
+      ctx.save();
+      ctx.translate(s.x + vibX, s.y + vibY);
+      ctx.globalAlpha = isDormant ? 0.52 : 1.0;
+
+      const primary = isDormant
+        ? '#7c6ff2'
+        : isWarning
+          ? '#fbbf24'
+          : s.type === HAZARD_TYPE.PULSATING
+            ? '#e848d8'
+            : s.type === HAZARD_TYPE.ROTATING
+              ? '#ff5470'
+              : s.type === HAZARD_TYPE.STATIONARY
+                ? '#ff3b8d'
+                : '#c084fc';
+      const core = isDormant ? '#ddd6fe' : isWarning ? '#fef3c7' : '#ffffff';
 
       ctx.shadowColor = primary;
-      ctx.shadowBlur = 16;
-      ctx.fillStyle = primary;
+      ctx.shadowBlur = isDormant ? 6 : isWarning ? 14 : 18;
 
-      // 4-pointed faceted crystal shard
-      ctx.beginPath();
-      for (let p = 0; p < 8; p++) {
-        const a = (p * Math.PI) / 4;
-        const r = p % 2 === 0 ? s.radius * 1.15 : s.radius * 0.48;
-        if (p === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      if (s.type === HAZARD_TYPE.STATIONARY) {
+        // 1. Stationary Crystal Shard: 6-point hexagonal crystal spire cluster
+        ctx.fillStyle = primary;
+        ctx.beginPath();
+        for (let p = 0; p < 12; p++) {
+          const a = (p * Math.PI) / 6;
+          const r = p % 2 === 0 ? s.radius * 1.12 : s.radius * 0.58;
+          if (p === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = core;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else if (s.type === HAZARD_TYPE.ROTATING) {
+        // 2. Rotating Crystal Shard: 3-blade spinning crystal rotor
+        ctx.rotate(s.angle);
+        const bladeLen = isDormant ? s.radius * 1.15 : isWarning ? s.radius * 1.45 : s.bladeLength;
+        ctx.fillStyle = primary;
+        for (let b = 0; b < 3; b++) {
+          ctx.save();
+          ctx.rotate((b * Math.PI * 2) / 3);
+          ctx.beginPath();
+          ctx.moveTo(0, -4.2);
+          ctx.lineTo(bladeLen, 0);
+          ctx.lineTo(0, 4.2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = core;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else if (s.type === HAZARD_TYPE.PULSATING) {
+        // 3. Pulsating Resonant Crystal: Harmonic concentric crystal core
+        const throb = 1 + Math.sin(state.elapsedTime * (isWarning ? 16 : 8)) * 0.14;
+        ctx.scale(throb, throb);
+        ctx.rotate(s.angle * 0.5);
+        ctx.fillStyle = primary;
+        ctx.beginPath();
+        for (let p = 0; p < 8; p++) {
+          const a = (p * Math.PI) / 4;
+          const r = p % 2 === 0 ? s.radius * 1.15 : s.radius * 0.72;
+          if (p === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = core;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else {
+        // 4. Moving Crystal Guardian: Agile 4-pointed faceted shard
+        ctx.rotate(s.angle);
+        ctx.fillStyle = primary;
+        ctx.beginPath();
+        for (let p = 0; p < 8; p++) {
+          const a = (p * Math.PI) / 4;
+          const r = p % 2 === 0 ? s.radius * 1.2 : s.radius * 0.48;
+          if (p === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = core;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
       }
-      ctx.closePath();
-      ctx.fill();
 
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
+      // Luminous central crystal heart
       ctx.fillStyle = core;
       ctx.beginPath();
       ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
@@ -2608,9 +2929,24 @@ const RenderSystem = {
       const p = state.particles[i];
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
       ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
+
+      if (p.shape === 'crystal') {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle || 0);
+        ctx.beginPath();
+        ctx.moveTo(p.size * 1.35, 0);
+        ctx.lineTo(0, p.size * 0.65);
+        ctx.lineTo(-p.size, 0);
+        ctx.lineTo(0, -p.size * 0.65);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.globalAlpha = 1;
 
