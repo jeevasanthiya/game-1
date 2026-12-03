@@ -147,27 +147,28 @@ const STORAGE_KEY_UNLOCKED = 'crystal_hollow_unlocked_level';
 const LEVELS = [
   {
     id: 1,
-    name: 'Amethyst Threshold',
-    gridCols: 44,
-    gridRows: 28,
-    targetPercent: 68,
-    shardCount: 5,
-    hazards: { guardian: 2, stationary: 1, rotating: 1, pulsating: 1 },
-    shardSpeed: 122,
-    nodeCount: 5,
-    ambientChuteRate: 0.65,
-    requiresBalance: false,
-    balanceTolerance: 36,
-    objective: { type: 'territory', label: 'Capture 68% of the crystal cavern' },
-    accentColor: '#a855f7',
+    name: 'Crystal Awakening',
+    gridCols: 36,
+    gridRows: 24,
+    targetPercent: 25,
+    shardCount: 1,
+    hazards: { guardian: 1, stationary: 0, rotating: 0, pulsating: 0 },
+    shardSpeed: 98,
+    nodeCount: 4,
+    ambientChuteRate: 0.45,
+    requiresBalance: true,
+    balanceTolerance: 40,
+    isTutorial: true,
+    objective: { type: 'balanced', label: 'Capture 25% & balance Azure/Ember (±40%)' },
+    accentColor: '#5eead4',
     environment: {
-      bgInner: '#2a2468',
-      bgMid: '#1a1848',
-      bgOuter: '#110f32',
-      poolColors: ['rgba(168, 85, 247, 0.22)', 'rgba(0, 212, 255, 0.20)', 'rgba(56, 242, 216, 0.16)', 'rgba(255, 209, 102, 0.16)'],
-      unclaimedA: '#1d2254',
-      unclaimedB: '#232963',
-      crystalHues: ['#a855f7', '#00d4ff', '#38f2d8', '#ffd166']
+      bgInner: '#1e3e6a',
+      bgMid: '#252463',
+      bgOuter: '#14153d',
+      poolColors: ['rgba(46, 242, 216, 0.24)', 'rgba(192, 132, 252, 0.24)', 'rgba(94, 234, 212, 0.20)', 'rgba(167, 139, 250, 0.20)'],
+      unclaimedA: '#1c2b5e',
+      unclaimedB: '#22336e',
+      crystalHues: ['#2ef2d8', '#c4b5fd', '#5eead4', '#a78bfa']
     }
   },
   {
@@ -441,6 +442,12 @@ function createGameState() {
       collectedCount: 0,
       sealedHazardsCount: 0
     },
+    tutorial: {
+      hasMoved: false,
+      hasStartedTrail: false,
+      hasCapturedOnce: false
+    },
+    completingTimer: 0,
     grid: new Uint8Array(CONFIG.GRID_COLS * CONFIG.GRID_ROWS),
     trailCells: [],
     player: {
@@ -695,6 +702,54 @@ const InputHandler = {
  * ========================================================================== */
 
 const LevelManager = {
+  loadUnlockedProgress() {
+    try {
+      const saved = parseInt(localStorage.getItem(STORAGE_KEY_UNLOCKED), 10);
+      if (!Number.isNaN(saved) && saved >= 1) {
+        return Math.min(LEVELS.length, saved);
+      }
+    } catch (_) {
+      // Ignore storage errors in restricted environments
+    }
+    return 1;
+  },
+
+  saveUnlockedProgress(maxLevel) {
+    try {
+      localStorage.setItem(STORAGE_KEY_UNLOCKED, String(Math.max(1, Math.min(LEVELS.length, maxLevel))));
+    } catch (_) {
+      // Ignore storage errors
+    }
+  },
+
+  unlockLevel(state, levelId) {
+    const clamped = Math.max(1, Math.min(LEVELS.length, levelId));
+    if (clamped > state.unlockedMaxLevel) {
+      state.unlockedMaxLevel = clamped;
+      this.saveUnlockedProgress(clamped);
+    }
+  },
+
+  resetUnlockedProgress(state) {
+    state.unlockedMaxLevel = 1;
+    state.selectedLevelIndex = 0;
+    this.saveUnlockedProgress(1);
+  },
+
+  applyLevelDimensions(state, level) {
+    CONFIG.GRID_COLS = level.gridCols;
+    CONFIG.GRID_ROWS = level.gridRows;
+    CONFIG.CELL_SIZE = Math.floor(Math.min(896 / level.gridCols, 576 / level.gridRows));
+    CONFIG.ARENA_WIDTH = level.gridCols * CONFIG.CELL_SIZE;
+    CONFIG.ARENA_HEIGHT = level.gridRows * CONFIG.CELL_SIZE;
+    CONFIG.ARENA_X = Math.floor((CONFIG.CANVAS_WIDTH - CONFIG.ARENA_WIDTH) / 2);
+    CONFIG.ARENA_Y = Math.floor((CONFIG.CANVAS_HEIGHT - CONFIG.ARENA_HEIGHT) / 2);
+
+    state.totalInteriorCells = (CONFIG.GRID_COLS - 2) * (CONFIG.GRID_ROWS - 2);
+    state.grid = new Uint8Array(CONFIG.GRID_COLS * CONFIG.GRID_ROWS);
+    state.dirtyEnvironment = true;
+  },
+
   gridIndex(gx, gy) {
     return gy * CONFIG.GRID_COLS + gx;
   },
@@ -719,11 +774,17 @@ const LevelManager = {
     state.currentLevelIndex = Math.max(0, Math.min(LEVELS.length - 1, levelIndex));
     const level = LEVELS[state.currentLevelIndex];
 
+    this.applyLevelDimensions(state, level);
+
     if (resetScoreAndLives) {
       state.score = 0;
       state.lives = CONFIG.INITIAL_LIVES;
       state.bestPercentThisRun = 0;
     }
+
+    state.levelStats = { collectedCount: 0, sealedHazardsCount: 0 };
+    state.tutorial = { hasMoved: false, hasStartedTrail: false, hasCapturedOnce: false };
+    state.completingTimer = 0;
 
     this.initGrid(state);
     this.resetPlayer(state);
@@ -787,9 +848,9 @@ const LevelManager = {
   },
 
   initPlanimeterArrays(state, level) {
-    const midX = Math.floor(CONFIG.GRID_COLS / 2); // 28
-    const midY = Math.floor(CONFIG.GRID_ROWS / 2); // 18
-    const reqPct = Math.max(58, level.targetPercent - 10);
+    const midX = Math.floor(CONFIG.GRID_COLS / 2);
+    const midY = Math.floor(CONFIG.GRID_ROWS / 2);
+    const reqPct = Math.max(20, level.targetPercent - 14);
 
     const defs = [
       {
@@ -998,16 +1059,19 @@ const LevelManager = {
   },
 
   initAmbientMotes(state) {
+    const level = LEVELS[state.currentLevelIndex];
+    const hues = (level && level.environment && level.environment.crystalHues) || ['#5ef7e2', '#b78cff'];
+    const count = level && level.isTutorial ? 56 : 42;
     state.ambientMotes = [];
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < count; i++) {
       state.ambientMotes.push({
         x: Math.random() * CONFIG.CANVAS_WIDTH,
         y: Math.random() * CONFIG.CANVAS_HEIGHT,
-        r: 0.9 + Math.random() * 1.9,
+        r: 1.0 + Math.random() * 2.1,
         vx: (Math.random() - 0.5) * 14,
         vy: -6 - Math.random() * 12,
-        alpha: 0.2 + Math.random() * 0.5,
-        hue: Math.random() > 0.45 ? '#5ef7e2' : '#b78cff'
+        alpha: 0.25 + Math.random() * 0.55,
+        hue: hues[i % hues.length]
       });
     }
   },
@@ -1140,7 +1204,7 @@ const CollisionSystem = {
 
   checkHazardCollisions(state) {
     const player = state.player;
-    if (player.invulnTimer > 0 || player.prismShieldTimer > 0 || !player.isTrailing) {
+    if (state.completingTimer > 0 || player.invulnTimer > 0 || player.prismShieldTimer > 0 || !player.isTrailing) {
       return null;
     }
 
@@ -1232,6 +1296,20 @@ const UpdateSystem = {
       return;
     }
 
+    if (state.completingTimer > 0) {
+      state.completingTimer -= dt;
+      if (Math.random() < dt * 10) {
+        const rx = CONFIG.ARENA_X + Math.random() * CONFIG.ARENA_WIDTH;
+        const ry = CONFIG.ARENA_Y + Math.random() * CONFIG.ARENA_HEIGHT;
+        this.spawnColourfulCrystalBurst(state, rx, ry, 10);
+      }
+      if (state.completingTimer <= 0) {
+        state.completingTimer = 0;
+        GameStateManager.setState(state, GAME_STATES.LEVEL_COMPLETE, dom);
+      }
+      return;
+    }
+
     if (state.player.invulnTimer > 0) {
       state.player.invulnTimer = Math.max(0, state.player.invulnTimer - dt);
     }
@@ -1295,6 +1373,7 @@ const UpdateSystem = {
     if (!player.moving) {
       const desired = InputHandler.getDesiredDirection();
       if (desired) {
+        state.tutorial.hasMoved = true;
         const nx = player.gx + desired.dx;
         const ny = player.gy + desired.dy;
         if (this.canStepTo(state, nx, ny)) {
@@ -1340,6 +1419,7 @@ const UpdateSystem = {
       if (arrivedType === CELL_TYPE.UNCLAIMED) {
         if (!player.isTrailing) {
           player.isTrailing = true;
+          state.tutorial.hasStartedTrail = true;
           player.safeAnchor = { gx: prevGx, gy: prevGy };
           player.snapPulse = 0.9;
         }
@@ -1348,6 +1428,7 @@ const UpdateSystem = {
         AudioSystem.playTrailStep();
       } else if (arrivedType === CELL_TYPE.CAPTURED && player.isTrailing) {
         player.isTrailing = false;
+        state.tutorial.hasCapturedOnce = true;
         player.snapPulse = 1.0;
         this.completeTrailCapture(state, dom);
         if (state.phase !== GAME_STATES.PLAYING) {
@@ -1582,6 +1663,7 @@ const UpdateSystem = {
         if (state.grid[LevelManager.gridIndex(cell.gx, cell.gy)] === CELL_TYPE.CAPTURED) {
           shard.neutralized = true;
           shard.waves = [];
+          state.levelStats.sealedHazardsCount += 1;
           state.score += 350;
           const targetChute = cell.gx < CONFIG.GRID_COLS / 2 ? state.chutes.azure : state.chutes.ember;
           const chuteColor = cell.gx < CONFIG.GRID_COLS / 2 ? '#38bdf8' : '#ff9f43';
@@ -1685,16 +1767,59 @@ const UpdateSystem = {
     this.checkLevelCompletion(state, dom);
   },
 
+  getObjectiveBlockedReason(state) {
+    const level = LEVELS[state.currentLevelIndex];
+    const obj = level.objective;
+    if (level.requiresBalance && !state.chutes.isBalanced) {
+      return `BALANCE CHUTES (${state.chutes.warningLabel})`;
+    }
+    if (obj.type === 'arrays' && state.activeArrayCount < obj.minArrays) {
+      return `ACTIVATE ARRAYS (${state.activeArrayCount}/${obj.minArrays})`;
+    }
+    if (obj.type === 'collect' && state.levelStats.collectedCount < obj.minCollected) {
+      return `COLLECT CRYSTALS (${state.levelStats.collectedCount}/${obj.minCollected})`;
+    }
+    if (obj.type === 'seal_hazards' && state.levelStats.sealedHazardsCount < obj.minSealed) {
+      return `SEAL ANCHORED SHARDS (${state.levelStats.sealedHazardsCount}/${obj.minSealed})`;
+    }
+    return null;
+  },
+
   checkLevelCompletion(state, dom) {
-    if (state.phase !== GAME_STATES.PLAYING) return;
+    if (state.phase !== GAME_STATES.PLAYING || state.completingTimer > 0) return;
     const level = LEVELS[state.currentLevelIndex];
     if (state.capturedPercent < level.targetPercent) return;
 
-    if (!level.requiresBalance || state.chutes.isBalanced) {
+    if (!this.getObjectiveBlockedReason(state)) {
       const balanceBonus = Math.round(Math.max(0, 100 - state.chutes.imbalanceDiff) * 12);
       state.score += 600 + balanceBonus;
+
+      // Unlock next chamber in localStorage & refresh Level Selection UI
+      if (level.id < LEVELS.length) {
+        LevelManager.unlockLevel(state, level.id + 1);
+        GameController.buildLevelButtons();
+      }
+
+      // Trigger beautiful crystal completion animation before showing summary
+      state.completingTimer = 1.35;
       AudioSystem.playLevelComplete();
-      GameStateManager.setState(state, GAME_STATES.LEVEL_COMPLETE, dom);
+      const cx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+      const cy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
+      this.spawnCrystalExpansion(state, cx, cy, 0.25, {
+        line: level.accentColor,
+        glow: level.accentColor,
+        core: '#ffffff'
+      });
+      this.spawnCrystalExpansion(state, cx - 180, cy - 80, 0.14, BoundaryWheelSystem.ENERGY_TIERS.calm);
+      this.spawnCrystalExpansion(state, cx + 180, cy + 80, 0.14, BoundaryWheelSystem.ENERGY_TIERS.prism);
+      this.spawnColourfulCrystalBurst(state, cx, cy, 40);
+      this.spawnFloatingText(
+        state,
+        cx,
+        cy - 18,
+        level.id === 1 ? 'CRYSTAL AWAKENED!' : `CHAMBER 0${level.id} STABILIZED!`,
+        '#ffffff'
+      );
     }
   },
 
@@ -1834,6 +1959,7 @@ const UpdateSystem = {
   collectItem(state, item) {
     if (item.captured) return;
     item.captured = true;
+    state.levelStats.collectedCount += 1;
 
     const spec = COLLECTIBLE_CATALOG[item.type] || COLLECTIBLE_CATALOG.amethyst;
     const isLeft = item.gx < CONFIG.GRID_COLS / 2;
