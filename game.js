@@ -52,25 +52,35 @@ const GAME_STATES = {
 };
 
 const PALETTE = {
-  caveDeep: '#060914',
-  caveMid: '#0d1428',
-  caveVein: 'rgba(66, 224, 208, 0.14)',
-  unclaimedFill: '#0b1122',
-  unclaimedGrid: 'rgba(92, 130, 185, 0.10)',
-  capturedBase: '#0d5e72',
-  capturedFacetA: '#138298',
-  capturedFacetB: '#1bb3bd',
-  capturedEdge: '#6df9e4',
-  trailCore: '#d8fff8',
-  trailGlow: '#38f2d8',
-  wheelOuter: '#7cfbf0',
-  wheelInner: '#a78bfa',
-  aetherCyan: '#38f2d8',
+  caveDeep: '#101b42',
+  caveMid: '#1c2e66',
+  caveVein: 'rgba(103, 248, 228, 0.24)',
+  unclaimedFill: '#182752',
+  unclaimedTileA: '#1e3163',
+  unclaimedTileB: '#233870',
+  unclaimedGrid: 'rgba(130, 190, 255, 0.24)',
+  safeTileFill: '#0e7c86',
+  safeTileGlow: '#5ffbf1',
+  capturedColors: [
+    { base: '#00b4d8', light: '#72efdd', edge: '#b8fff6' }, // Cyan
+    { base: '#06d6a0', light: '#80ffdb', edge: '#c4fff0' }, // Turquoise
+    { base: '#d946ef', light: '#f5a3ff', edge: '#ffd6ff' }, // Magenta
+    { base: '#f59e0b', light: '#fde68a', edge: '#fff5c0' }  // Gold
+  ],
+  capturedEdge: '#c8fff8',
+  trailCore: '#fff3b0',
+  trailGlow: '#ffd166',
+  trailLine: '#6fffe9',
+  dangerFill: 'rgba(255, 46, 126, 0.28)',
+  dangerGlow: '#ff2e7e',
+  wheelOuter: '#a5fff6',
+  wheelInner: '#ffd166',
+  aetherCyan: '#2ef2d8',
   surgeRose: '#ff3b8d',
-  surgeAmber: '#ff9642',
+  surgeAmber: '#ffb703',
   nodeGold: '#ffd166',
-  shardMagenta: '#ff4898',
-  shardViolet: '#9d5cff'
+  shardMagenta: '#ff2e88',
+  shardViolet: '#c084fc'
 };
 
 const LEVELS = [
@@ -1238,55 +1248,96 @@ const RenderSystem = {
     this.territoryCache.height = CONFIG.ARENA_HEIGHT;
   },
 
+  drawRoundedTilePath(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  },
+
   buildCaveBackdropCache() {
     const ctx = this.caveCache.getContext('2d');
     const w = CONFIG.CANVAS_WIDTH;
     const h = CONFIG.CANVAS_HEIGHT;
 
-    // Deep obsidian cavern gradient
-    const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.5, 80, w * 0.5, h * 0.5, w * 0.72);
-    bgGrad.addColorStop(0, '#101833');
-    bgGrad.addColorStop(0.55, '#090e1f');
-    bgGrad.addColorStop(1, '#04060d');
+    // Bright, colourful luminous crystal cavern gradient
+    const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.48, 90, w * 0.5, h * 0.5, w * 0.78);
+    bgGrad.addColorStop(0, '#243c7a');
+    bgGrad.addColorStop(0.45, '#19295c');
+    bgGrad.addColorStop(0.8, '#1b1c4e');
+    bgGrad.addColorStop(1, '#101538');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle mineral strata veins radiating from the cave walls
+    // Colourful ambient crystal glow pools (cyan, turquoise, magenta, gold)
+    const glowPools = [
+      { x: w * 0.16, y: h * 0.25, r: 240, color: 'rgba(46, 242, 216, 0.20)' },
+      { x: w * 0.84, y: h * 0.28, r: 240, color: 'rgba(217, 70, 239, 0.20)' },
+      { x: w * 0.2, y: h * 0.78, r: 220, color: 'rgba(6, 214, 160, 0.18)' },
+      { x: w * 0.82, y: h * 0.78, r: 220, color: 'rgba(255, 209, 102, 0.16)' }
+    ];
+    glowPools.forEach((p) => {
+      const g = ctx.createRadialGradient(p.x, p.y, 12, p.x, p.y, p.r);
+      g.addColorStop(0, p.color);
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    });
+
+    // Luminous mineral strata veins across the cavern walls
     ctx.strokeStyle = PALETTE.caveVein;
-    ctx.lineWidth = 1.4;
-    for (let i = 0; i < 18; i++) {
-      const startY = (i / 17) * h;
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 16; i++) {
+      const startY = (i / 15) * h;
       ctx.beginPath();
       ctx.moveTo(0, startY);
-      ctx.bezierCurveTo(w * 0.25, startY - 35, w * 0.75, startY + 35, w, startY);
+      ctx.bezierCurveTo(w * 0.25, startY - 32, w * 0.75, startY + 32, w, startY);
       ctx.stroke();
     }
 
-    // Geode crystalline spires along the outer perimeter
+    // Decorative crystal formations in cyan, turquoise, magenta, and gold
     const crystalClusters = [
-      { x: 40, y: 55, angle: 0.5, scale: 1.2, hue: '#7c4dff' },
-      { x: 112, y: 26, angle: 1.2, scale: 0.9, hue: '#38f2d8' },
-      { x: w - 45, y: 60, angle: -0.6, scale: 1.25, hue: '#ff4fa3' },
-      { x: w - 120, y: 28, angle: -1.1, scale: 0.85, hue: '#9d5cff' },
-      { x: 44, y: h - 55, angle: 2.5, scale: 1.25, hue: '#38f2d8' },
-      { x: 120, y: h - 28, angle: 2.0, scale: 0.9, hue: '#7c4dff' },
-      { x: w - 48, y: h - 58, angle: -2.4, scale: 1.3, hue: '#ff9642' },
-      { x: w - 125, y: h - 28, angle: -2.0, scale: 0.9, hue: '#ff4fa3' },
-      { x: w * 0.34, y: 24, angle: Math.PI, scale: 0.75, hue: '#38f2d8' },
-      { x: w * 0.66, y: 24, angle: Math.PI, scale: 0.75, hue: '#9d5cff' },
-      { x: w * 0.34, y: h - 24, angle: 0, scale: 0.75, hue: '#9d5cff' },
-      { x: w * 0.66, y: h - 24, angle: 0, scale: 0.75, hue: '#38f2d8' }
+      { x: 38, y: 54, angle: 0.48, scale: 1.22, hue: '#00d4ff' },
+      { x: 108, y: 24, angle: 1.15, scale: 0.92, hue: '#06d6a0' },
+      { x: w - 42, y: 56, angle: -0.55, scale: 1.25, hue: '#e848d8' },
+      { x: w - 116, y: 26, angle: -1.1, scale: 0.9, hue: '#ffd166' },
+      { x: 42, y: h - 54, angle: 2.55, scale: 1.25, hue: '#06d6a0' },
+      { x: 116, y: h - 24, angle: 2.02, scale: 0.92, hue: '#ffd166' },
+      { x: w - 44, y: h - 56, angle: -2.48, scale: 1.3, hue: '#ffd166' },
+      { x: w - 120, y: h - 24, angle: -2.02, scale: 0.92, hue: '#e848d8' },
+      { x: w * 0.3, y: 22, angle: Math.PI, scale: 0.78, hue: '#00d4ff' },
+      { x: w * 0.7, y: 22, angle: Math.PI, scale: 0.78, hue: '#e848d8' },
+      { x: w * 0.3, y: h - 22, angle: 0, scale: 0.78, hue: '#06d6a0' },
+      { x: w * 0.7, y: h - 22, angle: 0, scale: 0.78, hue: '#ffd166' }
     ];
 
     crystalClusters.forEach((c) => {
       this.drawCrystalCluster(ctx, c.x, c.y, c.angle, c.scale, c.hue);
     });
 
-    // Outer rocky geode frame around the arena
+    // Subtle glowing rounded frame around the arena
     ctx.save();
-    ctx.strokeStyle = 'rgba(109, 249, 228, 0.34)';
+    ctx.shadowColor = '#5ffbf1';
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = 'rgba(130, 252, 240, 0.55)';
     ctx.lineWidth = 3;
-    ctx.strokeRect(CONFIG.ARENA_X - 4, CONFIG.ARENA_Y - 4, CONFIG.ARENA_WIDTH + 8, CONFIG.ARENA_HEIGHT + 8);
+    this.drawRoundedTilePath(
+      ctx,
+      CONFIG.ARENA_X - 5,
+      CONFIG.ARENA_Y - 5,
+      CONFIG.ARENA_WIDTH + 10,
+      CONFIG.ARENA_HEIGHT + 10,
+      10
+    );
+    ctx.stroke();
     ctx.restore();
   },
 
@@ -1297,9 +1348,9 @@ const RenderSystem = {
     ctx.scale(scale, scale);
 
     const shards = [
-      { ox: -10, oy: 4, w: 12, h: 36, rot: -0.28 },
-      { ox: 10, oy: 4, w: 12, h: 34, rot: 0.3 },
-      { ox: 0, oy: 0, w: 16, h: 48, rot: 0 }
+      { ox: -11, oy: 4, w: 13, h: 38, rot: -0.28 },
+      { ox: 11, oy: 4, w: 13, h: 36, rot: 0.3 },
+      { ox: 0, oy: 0, w: 17, h: 52, rot: 0 }
     ];
 
     shards.forEach((s) => {
@@ -1308,10 +1359,10 @@ const RenderSystem = {
       ctx.rotate(s.rot);
       const grad = ctx.createLinearGradient(0, -s.h, 0, 8);
       grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.35, color);
-      grad.addColorStop(1, 'rgba(12, 18, 40, 0.9)');
+      grad.addColorStop(0.32, color);
+      grad.addColorStop(1, 'rgba(18, 28, 66, 0.92)');
       ctx.fillStyle = grad;
-      ctx.globalAlpha = 0.72;
+      ctx.globalAlpha = 0.88;
       ctx.beginPath();
       ctx.moveTo(0, -s.h);
       ctx.lineTo(s.w * 0.55, -s.h * 0.25);
@@ -1320,7 +1371,18 @@ const RenderSystem = {
       ctx.lineTo(-s.w * 0.55, -s.h * 0.25);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+
+      // Specular facet highlight
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(0, -s.h);
+      ctx.lineTo(0, 8);
+      ctx.lineTo(-s.w * 0.4, 8);
+      ctx.lineTo(-s.w * 0.55, -s.h * 0.25);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
@@ -1328,65 +1390,114 @@ const RenderSystem = {
     ctx.restore();
   },
 
+  getCrystalSwatch(gx, gy) {
+    // Harmonic mosaic weighting: Cyan, Turquoise, Magenta, Gold
+    const hash = Math.abs((gx * 7 + gy * 13) % 10);
+    if (hash < 3) return PALETTE.capturedColors[0]; // Cyan
+    if (hash < 6) return PALETTE.capturedColors[1]; // Turquoise
+    if (hash < 8) return PALETTE.capturedColors[2]; // Magenta
+    return PALETTE.capturedColors[3];               // Gold
+  },
+
   rebuildTerritoryCache(state) {
     const ctx = this.territoryCache.getContext('2d');
     const cs = CONFIG.CELL_SIZE;
     ctx.clearRect(0, 0, CONFIG.ARENA_WIDTH, CONFIG.ARENA_HEIGHT);
 
-    // 1. Unclaimed cavern grid floor
+    // Arena base floor behind rounded tiles
     ctx.fillStyle = PALETTE.unclaimedFill;
     ctx.fillRect(0, 0, CONFIG.ARENA_WIDTH, CONFIG.ARENA_HEIGHT);
 
-    ctx.strokeStyle = PALETTE.unclaimedGrid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = 0; x <= CONFIG.GRID_COLS; x++) {
-      ctx.moveTo(x * cs + 0.5, 0);
-      ctx.lineTo(x * cs + 0.5, CONFIG.ARENA_HEIGHT);
-    }
-    for (let y = 0; y <= CONFIG.GRID_ROWS; y++) {
-      ctx.moveTo(0, y * cs + 0.5);
-      ctx.lineTo(CONFIG.ARENA_WIDTH, y * cs + 0.5);
-    }
-    ctx.stroke();
-
-    // 2. Captured faceted crystal territory
     for (let y = 0; y < CONFIG.GRID_ROWS; y++) {
       for (let x = 0; x < CONFIG.GRID_COLS; x++) {
-        if (state.grid[LevelManager.gridIndex(x, y)] === CELL_TYPE.CAPTURED) {
-          const px = x * cs;
-          const py = y * cs;
-          const isBorder = x === 0 || x === CONFIG.GRID_COLS - 1 || y === 0 || y === CONFIG.GRID_ROWS - 1;
+        const px = x * cs;
+        const py = y * cs;
+        const type = state.grid[LevelManager.gridIndex(x, y)];
+        const isBorder = x === 0 || x === CONFIG.GRID_COLS - 1 || y === 0 || y === CONFIG.GRID_ROWS - 1;
 
-          ctx.fillStyle = isBorder
-            ? '#124b63'
-            : (x + y) % 2 === 0
-              ? PALETTE.capturedFacetA
-              : PALETTE.capturedFacetB;
-          ctx.fillRect(px, py, cs, cs);
+        if (type === CELL_TYPE.CAPTURED) {
+          if (isBorder) {
+            // SAFE AREA: Luminous turquoise sanctuary border tiles with rounded corners
+            this.drawRoundedTilePath(ctx, px + 1, py + 1, cs - 2, cs - 2, 3.5);
+            ctx.fillStyle = PALETTE.safeTileFill;
+            ctx.fill();
 
-          // Inner crystal facet highlight triangle
-          ctx.fillStyle = isBorder ? 'rgba(109, 249, 228, 0.14)' : 'rgba(202, 255, 247, 0.16)';
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(px + cs, py);
-          ctx.lineTo(px, py + cs);
-          ctx.closePath();
-          ctx.fill();
+            // Crystal facet highlight
+            ctx.fillStyle = 'rgba(130, 255, 245, 0.34)';
+            ctx.beginPath();
+            ctx.moveTo(px + 2, py + 2);
+            ctx.lineTo(px + cs - 2, py + 2);
+            ctx.lineTo(px + 2, py + cs - 2);
+            ctx.closePath();
+            ctx.fill();
 
-          // Luminous inner edge where captured meets unclaimed
+            ctx.strokeStyle = 'rgba(110, 255, 242, 0.65)';
+            ctx.lineWidth = 1;
+            this.drawRoundedTilePath(ctx, px + 1.2, py + 1.2, cs - 2.4, cs - 2.4, 3.2);
+            ctx.stroke();
+          } else {
+            // CAPTURED TERRITORY: Colourful rounded crystal tiles (cyan, turquoise, magenta, gold)
+            const swatch = this.getCrystalSwatch(x, y);
+            const tileGrad = ctx.createLinearGradient(px, py, px + cs, py + cs);
+            tileGrad.addColorStop(0, swatch.light);
+            tileGrad.addColorStop(1, swatch.base);
+
+            this.drawRoundedTilePath(ctx, px + 1, py + 1, cs - 2, cs - 2, 3.5);
+            ctx.fillStyle = tileGrad;
+            ctx.fill();
+
+            // Faceted crystal bevel texture
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+            ctx.beginPath();
+            ctx.moveTo(px + 2, py + 2);
+            ctx.lineTo(px + cs - 3, py + 2);
+            ctx.lineTo(px + cs * 0.5, py + cs * 0.5);
+            ctx.lineTo(px + 2, py + cs - 3);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = swatch.edge;
+            ctx.globalAlpha = 0.55;
+            ctx.lineWidth = 0.9;
+            this.drawRoundedTilePath(ctx, px + 1.2, py + 1.2, cs - 2.4, cs - 2.4, 3.2);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+          }
+
+          // ACTIVE BOUNDARY LINES: Crisp glowing frontier edges against uncaptured territory
           ctx.fillStyle = PALETTE.capturedEdge;
           if (y > 0 && state.grid[LevelManager.gridIndex(x, y - 1)] !== CELL_TYPE.CAPTURED) {
-            ctx.fillRect(px, py, cs, 2);
+            ctx.fillRect(px, py, cs, 2.2);
           }
           if (y < CONFIG.GRID_ROWS - 1 && state.grid[LevelManager.gridIndex(x, y + 1)] !== CELL_TYPE.CAPTURED) {
-            ctx.fillRect(px, py + cs - 2, cs, 2);
+            ctx.fillRect(px, py + cs - 2.2, cs, 2.2);
           }
           if (x > 0 && state.grid[LevelManager.gridIndex(x - 1, y)] !== CELL_TYPE.CAPTURED) {
-            ctx.fillRect(px, py, 2, cs);
+            ctx.fillRect(px, py, 2.2, cs);
           }
           if (x < CONFIG.GRID_COLS - 1 && state.grid[LevelManager.gridIndex(x + 1, y)] !== CELL_TYPE.CAPTURED) {
-            ctx.fillRect(px + cs - 2, py, 2, cs);
+            ctx.fillRect(px + cs - 2.2, py, 2.2, cs);
+          }
+        } else {
+          // UNCAPTURED TERRITORY: Clearly visible rounded square grid tiles
+          this.drawRoundedTilePath(ctx, px + 1, py + 1, cs - 2, cs - 2, 3);
+          ctx.fillStyle = (x + y) % 2 === 0 ? PALETTE.unclaimedTileA : PALETTE.unclaimedTileB;
+          ctx.fill();
+
+          ctx.strokeStyle = PALETTE.unclaimedGrid;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          // Subtle crystal lattice sparkle on every 4th tile for depth without clutter
+          if ((x * 3 + y * 5) % 9 === 0) {
+            ctx.fillStyle = 'rgba(130, 210, 255, 0.10)';
+            ctx.beginPath();
+            ctx.moveTo(px + cs * 0.5, py + 4);
+            ctx.lineTo(px + cs - 4, py + cs * 0.5);
+            ctx.lineTo(px + cs * 0.5, py + cs - 4);
+            ctx.lineTo(px + 4, py + cs * 0.5);
+            ctx.closePath();
+            ctx.fill();
           }
         }
       }
@@ -1411,35 +1522,194 @@ const RenderSystem = {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    // 1. Geode Cave Backdrop
+    // 1. Bright Colourful Geode Cave Backdrop + Decorative Crystal Formations
     ctx.drawImage(this.caveCache, 0, 0);
 
     // 2. Ambient floating bioluminescent motes
     this.renderAmbientMotes(ctx, state);
 
-    // 3. Territory Arena & Active Geode Trail
+    // 3. Territory Grid (Uncaptured, Captured Colourful Tiles, Safe Perimeter, Sealed Boundaries)
     ctx.drawImage(this.territoryCache, CONFIG.ARENA_X, CONFIG.ARENA_Y);
+
+    // 4. Dangerous Area Warnings (Shard danger zones & Surge Chute intake warning)
+    this.renderDangerZones(ctx, state);
+
+    // 5. Player Starting Position Beacon
+    this.renderStartingBeacon(ctx, state);
+
+    // 6. Active Boundary Lines (Live Carving Trail)
     this.renderActiveTrail(ctx, state);
 
-    // 4. Two Competing Energy Output Chutes
+    // 7. Crystal-Facet Planimeter Arrays (4 Corner Measurement Arrays)
+    this.renderPlanimeterArrays(ctx, state);
+
+    // 8. Two Competing Energy Output Chutes
     this.renderCompetingChutes(ctx, state);
 
-    // 5. Capturable Geode Crystal Nodes
+    // 9. Capturable Geode Crystal Nodes
     this.renderCrystalNodes(ctx, state);
 
-    // 6. Resonant Crystal Shard Hazards
+    // 10. Resonant Crystal Shard Hazards
     this.renderResonantShards(ctx, state);
 
-    // 7. Player Glowing Boundary Wheel
+    // 11. Player Glowing Boundary Wheel
     this.renderBoundaryWheel(ctx, state);
 
-    // 8. Particles & Floating Combat/Score Popups
+    // 12. Particles & Floating Combat/Score Popups
     this.renderParticlesAndPopups(ctx, state);
 
     ctx.restore();
 
-    // 9. Synchronize DOM HUD
+    // 13. Synchronize DOM HUD
     this.updateHud(state, dom);
+  },
+
+  renderDangerZones(ctx, state) {
+    const pulse = 0.5 + 0.5 * Math.sin(state.elapsedTime * 5.2);
+
+    // Dangerous area aura around each Resonant Crystal Shard over uncaptured tiles
+    for (let i = 0; i < state.shards.length; i++) {
+      const s = state.shards[i];
+      const dangerR = 46 + pulse * 6;
+      const grad = ctx.createRadialGradient(s.x, s.y, 6, s.x, s.y, dangerR);
+      grad.addColorStop(0, 'rgba(255, 46, 126, 0.34)');
+      grad.addColorStop(0.65, 'rgba(255, 46, 126, 0.14)');
+      grad.addColorStop(1, 'rgba(255, 46, 126, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, dangerR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 78, 152, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 5]);
+      ctx.lineDashOffset = -state.elapsedTime * 20;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Subtle danger pressure glow along the right Surge Chute intake edge
+    const surgeRatio = Math.min(1, state.chutes.surge.charge / 100);
+    const intakeX = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - CONFIG.CELL_SIZE;
+    const intakeY = CONFIG.CANVAS_HEIGHT / 2;
+    const surgeGrad = ctx.createRadialGradient(intakeX, intakeY, 8, intakeX, intakeY, 95);
+    surgeGrad.addColorStop(0, `rgba(255, 59, 141, ${0.18 + surgeRatio * 0.25})`);
+    surgeGrad.addColorStop(1, 'rgba(255, 59, 141, 0)');
+    ctx.fillStyle = surgeGrad;
+    ctx.beginPath();
+    ctx.arc(intakeX, intakeY, 95, 0, Math.PI * 2);
+    ctx.fill();
+  },
+
+  renderStartingBeacon(ctx, state) {
+    const startGx = Math.floor(CONFIG.GRID_COLS / 2);
+    const startGy = 0;
+    const pos = LevelManager.gridToWorldCenter(startGx, startGy);
+    const pulse = 0.75 + 0.25 * Math.sin(state.elapsedTime * 3.2);
+
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+
+    // Glowing gold-cyan safe origin diamond
+    ctx.shadowColor = PALETTE.nodeGold;
+    ctx.shadowBlur = 12 * pulse;
+    ctx.strokeStyle = PALETTE.nodeGold;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(10, 0);
+    ctx.lineTo(0, 10);
+    ctx.lineTo(-10, 0);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 209, 102, 0.35)';
+    ctx.fill();
+
+    // Micro label above the starting pad on the safe rim
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '700 9px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('START', 0, -16);
+    ctx.restore();
+  },
+
+  renderPlanimeterArrays(ctx, state) {
+    const corners = [
+      { x: CONFIG.ARENA_X - 18, y: CONFIG.ARENA_Y - 18, dx: -1, dy: -1, hue: '#00d4ff' },
+      { x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH + 18, y: CONFIG.ARENA_Y - 18, dx: 1, dy: -1, hue: '#e848d8' },
+      { x: CONFIG.ARENA_X - 18, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 18, dx: -1, dy: 1, hue: '#06d6a0' },
+      { x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH + 18, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 18, dx: 1, dy: 1, hue: '#ffd166' }
+    ];
+
+    const fillNorm = Math.min(1, state.capturedPercent / LEVELS[state.currentLevelIndex].targetPercent);
+
+    // Subtle planimeter axis ticks along the top & bottom arena edges
+    ctx.save();
+    ctx.strokeStyle = 'rgba(130, 245, 235, 0.35)';
+    ctx.lineWidth = 1;
+    for (let gx = 4; gx < CONFIG.GRID_COLS; gx += 4) {
+      const tx = CONFIG.ARENA_X + gx * CONFIG.CELL_SIZE;
+      ctx.beginPath();
+      ctx.moveTo(tx, CONFIG.ARENA_Y - 7);
+      ctx.lineTo(tx, CONFIG.ARENA_Y - 3);
+      ctx.moveTo(tx, CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 3);
+      ctx.lineTo(tx, CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 7);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    for (let i = 0; i < corners.length; i++) {
+      const c = corners[i];
+      ctx.save();
+      ctx.translate(c.x, c.y);
+
+      // Rotating planimeter measurement reticle ring
+      ctx.save();
+      ctx.rotate(state.elapsedTime * (i % 2 === 0 ? 0.65 : -0.65));
+      ctx.strokeStyle = c.hue;
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Faceted crystal sensor prism core
+      ctx.shadowColor = c.hue;
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = c.hue;
+      ctx.beginPath();
+      ctx.moveTo(0, -10);
+      ctx.lineTo(9, 0);
+      ctx.lineTo(0, 10);
+      ctx.lineTo(-9, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Mini 4-facet planimeter gauge bar extending outward
+      const barX = c.dx > 0 ? 18 : -54;
+      const barY = -4;
+      for (let seg = 0; seg < 4; seg++) {
+        const lit = fillNorm >= (seg + 1) * 0.25;
+        ctx.fillStyle = lit ? c.hue : 'rgba(130, 175, 225, 0.22)';
+        this.drawRoundedTilePath(ctx, barX + seg * 9, barY, 7, 8, 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
   },
 
   renderAmbientMotes(ctx, state) {
@@ -1459,18 +1729,38 @@ const RenderSystem = {
 
     ctx.save();
     ctx.shadowColor = PALETTE.trailGlow;
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 14;
 
     const cs = CONFIG.CELL_SIZE;
     for (let i = 0; i < state.trailCells.length; i++) {
       const c = state.trailCells[i];
       const rx = CONFIG.ARENA_X + c.gx * cs;
       const ry = CONFIG.ARENA_Y + c.gy * cs;
-      ctx.fillStyle = 'rgba(56, 242, 216, 0.38)';
-      ctx.fillRect(rx + 1, ry + 1, cs - 2, cs - 2);
+
+      this.drawRoundedTilePath(ctx, rx + 1.5, ry + 1.5, cs - 3, cs - 3, 3.5);
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.45)';
+      ctx.fill();
+
+      this.drawRoundedTilePath(ctx, rx + 4, ry + 4, cs - 8, cs - 8, 2);
       ctx.fillStyle = PALETTE.trailCore;
-      ctx.fillRect(rx + 4, ry + 4, cs - 8, cs - 8);
+      ctx.fill();
     }
+
+    // Continuous glowing active boundary line connecting anchor -> trail -> wheel
+    const anchorPos = LevelManager.gridToWorldCenter(state.player.safeAnchor.gx, state.player.safeAnchor.gy);
+    ctx.strokeStyle = PALETTE.trailLine;
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(anchorPos.x, anchorPos.y);
+    for (let i = 0; i < state.trailCells.length; i++) {
+      const p = LevelManager.gridToWorldCenter(state.trailCells[i].gx, state.trailCells[i].gy);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.lineTo(state.player.px, state.player.py);
+    ctx.stroke();
+
     ctx.restore();
   },
 
@@ -1537,23 +1827,21 @@ const RenderSystem = {
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Chute housing capsule
+    // Chute housing capsule with subtle glowing crystal edges
     const boxW = 68;
     const boxH = 210;
     const boxX = x - boxW / 2;
     const boxY = y - boxH / 2;
 
-    ctx.fillStyle = 'rgba(9, 14, 30, 0.92)';
+    ctx.fillStyle = 'rgba(18, 30, 68, 0.90)';
     ctx.strokeStyle = style.primary;
+    ctx.shadowColor = style.primary;
+    ctx.shadowBlur = 12;
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(boxX, boxY, boxW, boxH, 14);
-    } else {
-      ctx.rect(boxX, boxY, boxW, boxH);
-    }
+    this.drawRoundedTilePath(ctx, boxX, boxY, boxW, boxH, 14);
     ctx.fill();
     ctx.stroke();
+    ctx.shadowBlur = 0;
 
     // Vertical energy column inside housing
     const meterW = 24;
@@ -1561,15 +1849,19 @@ const RenderSystem = {
     const meterX = x - meterW / 2;
     const meterY = y - 58;
 
-    ctx.fillStyle = '#050814';
-    ctx.fillRect(meterX, meterY, meterW, meterH);
+    ctx.fillStyle = '#0d1738';
+    this.drawRoundedTilePath(ctx, meterX, meterY, meterW, meterH, 6);
+    ctx.fill();
 
     const fillH = meterH * fillRatio;
     const meterGrad = ctx.createLinearGradient(0, meterY + meterH, 0, meterY);
     meterGrad.addColorStop(0, style.secondary);
     meterGrad.addColorStop(1, style.primary);
     ctx.fillStyle = meterGrad;
-    ctx.fillRect(meterX + 2, meterY + meterH - fillH, meterW - 4, fillH);
+    if (fillH > 2) {
+      this.drawRoundedTilePath(ctx, meterX + 2, meterY + meterH - fillH, meterW - 4, fillH, 4);
+      ctx.fill();
+    }
 
     // Spinning turbine prism above meter
     ctx.save();

@@ -30,9 +30,10 @@ body {
   height: 100%;
   overflow: hidden;
   background:
-    radial-gradient(circle at 18% 12%, rgba(84, 42, 165, 0.26), transparent 42%),
-    radial-gradient(circle at 84% 85%, rgba(0, 184, 217, 0.2), transparent 45%),
-    linear-gradient(160deg, #04060f 0%, #090e1f 52%, #070b17 100%);
+    radial-gradient(circle at 18% 12%, rgba(217, 70, 239, 0.24), transparent 44%),
+    radial-gradient(circle at 82% 84%, rgba(6, 214, 160, 0.24), transparent 46%),
+    radial-gradient(circle at 50% 45%, rgba(0, 180, 216, 0.2), transparent 55%),
+    linear-gradient(160deg, #0b1434 0%, #142254 52%, #131642 100%);
   color: var(--text-primary);
   font-family: var(--font-sans);
   user-select: none;
@@ -296,12 +297,13 @@ body {
   width: auto;
   height: auto;
   aspect-ratio: 1200 / 720;
-  border-radius: 16px;
-  border: 1px solid rgba(90, 218, 208, 0.25);
-  background: #060914;
+  border-radius: 18px;
+  border: 1px solid rgba(110, 249, 235, 0.42);
+  background: #142250;
   box-shadow:
-    0 20px 55px rgba(0, 0, 0, 0.65),
-    0 0 40px rgba(34, 211, 238, 0.08);
+    0 20px 55px rgba(4, 10, 32, 0.55),
+    0 0 38px rgba(46, 242, 216, 0.18),
+    0 0 68px rgba(217, 70, 239, 0.12);
 }
 
 /* In-Game State Overlays (Pause / Level Complete / Game Over) */
