@@ -55,6 +55,52 @@ const HAZARD_PHASE = {
   ACTIVE: 'ACTIVE'
 };
 
+const COLLECTIBLE_TYPE = {
+  AMETHYST: 'amethyst',
+  AZURE: 'azure',
+  EMERALD: 'emerald',
+  GOLDEN: 'golden',
+  PRISM: 'prism'
+};
+
+const COLLECTIBLE_CATALOG = {
+  amethyst: {
+    label: 'Amethyst Shard',
+    color: '#c084fc',
+    glow: '#a855f7',
+    outline: '#f3e8ff',
+    popup: '+250 AMETHYST'
+  },
+  azure: {
+    label: 'Azure Crystal',
+    color: '#00d4ff',
+    glow: '#38bdf8',
+    outline: '#e0f7ff',
+    popup: 'SPEED BOOST!'
+  },
+  emerald: {
+    label: 'Emerald Crystal',
+    color: '#10b981',
+    glow: '#34d399',
+    outline: '#d1fae5',
+    popup: '+1 ENERGY UNIT'
+  },
+  golden: {
+    label: 'Golden Geode',
+    color: '#fbbf24',
+    glow: '#f59e0b',
+    outline: '#fffbeb',
+    popup: '+850 GEODE!'
+  },
+  prism: {
+    label: 'Prism Crystal',
+    color: '#ff70d9',
+    glow: '#38f2d8',
+    outline: '#ffffff',
+    popup: 'PRISM SHIELD!'
+  }
+};
+
 const GAME_STATES = {
   MENU: 'MENU',
   PLAYING: 'PLAYING',
@@ -210,6 +256,30 @@ const AudioSystem = {
     setTimeout(() => this.playTone(990, 0.2, 'triangle', 0.07, 1320), 60);
   },
 
+  playCollectible(type) {
+    if (type === COLLECTIBLE_TYPE.AMETHYST) {
+      this.playTone(587.33, 0.14, 'triangle', 0.08, 880);
+      setTimeout(() => this.playTone(880, 0.16, 'sine', 0.06), 45);
+    } else if (type === COLLECTIBLE_TYPE.AZURE) {
+      [523.25, 659.25, 987.77].forEach((f, idx) => {
+        setTimeout(() => this.playTone(f, 0.12, 'sine', 0.07, f * 1.18), idx * 35);
+      });
+    } else if (type === COLLECTIBLE_TYPE.EMERALD) {
+      this.playTone(440, 0.16, 'sine', 0.08, 554.37);
+      setTimeout(() => this.playTone(659.25, 0.24, 'triangle', 0.08, 880), 65);
+    } else if (type === COLLECTIBLE_TYPE.GOLDEN) {
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
+        setTimeout(() => this.playTone(f, 0.18, 'triangle', 0.08), idx * 45);
+      });
+    } else if (type === COLLECTIBLE_TYPE.PRISM) {
+      [493.88, 739.99, 987.77, 1479.98].forEach((f, idx) => {
+        setTimeout(() => this.playTone(f, 0.22, 'sine', 0.07), idx * 50);
+      });
+    } else {
+      this.playNodeCollect();
+    }
+  },
+
   playTrailStep() {
     this.playTone(480, 0.04, 'sine', 0.02);
   },
@@ -262,8 +332,11 @@ function createGameState() {
       snapPulse: 0,
       sparkTimer: 0,
       wakePoints: [],
-      invulnTimer: 0
+      invulnTimer: 0,
+      azureSpeedTimer: 0,
+      prismShieldTimer: 0
     },
+    collectibleRespawnTimer: 0,
     chutes: {
       azure: { charge: 34, throughput: 42, efficiency: 95, pulse: 0, flowTimer: 0, unstable: false },
       ember: { charge: 34, throughput: 42, efficiency: 95, pulse: 0, flowTimer: 0, unstable: false },
@@ -575,8 +648,11 @@ const LevelManager = {
       snapPulse: 0.6,
       sparkTimer: 0,
       wakePoints: [],
-      invulnTimer: 0
+      invulnTimer: 0,
+      azureSpeedTimer: 0,
+      prismShieldTimer: 0
     });
+    state.collectibleRespawnTimer = 0;
   },
 
   initPlanimeterArrays(state, level) {
@@ -680,31 +756,58 @@ const LevelManager = {
 
   spawnCrystalNodes(state, level) {
     state.crystalNodes = [];
-    const marginX = 7;
-    const marginY = 5;
-    for (let i = 0; i < level.nodeCount; i++) {
-      let gx = 0;
-      let gy = 0;
-      let attempts = 0;
-      do {
-        gx = marginX + Math.floor(Math.random() * (CONFIG.GRID_COLS - marginX * 2));
-        gy = marginY + Math.floor(Math.random() * (CONFIG.GRID_ROWS - marginY * 2));
-        attempts++;
-      } while (
-        attempts < 25 &&
-        state.crystalNodes.some((n) => Math.hypot(n.gx - gx, n.gy - gy) < 6)
-      );
-
-      const pos = this.gridToWorldCenter(gx, gy);
-      state.crystalNodes.push({
-        gx,
-        gy,
-        x: pos.x,
-        y: pos.y,
-        phase: Math.random() * Math.PI * 2,
-        captured: false
-      });
+    const pool = [
+      COLLECTIBLE_TYPE.GOLDEN,
+      COLLECTIBLE_TYPE.PRISM,
+      COLLECTIBLE_TYPE.AZURE,
+      COLLECTIBLE_TYPE.EMERALD,
+      COLLECTIBLE_TYPE.AMETHYST,
+      COLLECTIBLE_TYPE.AMETHYST,
+      COLLECTIBLE_TYPE.AZURE
+    ];
+    const total = Math.max(5, level.nodeCount + 1);
+    for (let i = 0; i < total; i++) {
+      this.spawnSingleCollectible(state, pool[i % pool.length]);
     }
+  },
+
+  spawnSingleCollectible(state, forcedType = null) {
+    const types = [
+      COLLECTIBLE_TYPE.AMETHYST,
+      COLLECTIBLE_TYPE.AMETHYST,
+      COLLECTIBLE_TYPE.AZURE,
+      COLLECTIBLE_TYPE.EMERALD,
+      COLLECTIBLE_TYPE.GOLDEN,
+      COLLECTIBLE_TYPE.PRISM
+    ];
+    const type = forcedType || types[Math.floor(Math.random() * types.length)];
+    const marginX = 6;
+    const marginY = 4;
+
+    let chosen = null;
+    for (let attempt = 0; attempt < 35; attempt++) {
+      const gx = marginX + Math.floor(Math.random() * (CONFIG.GRID_COLS - marginX * 2));
+      const gy = marginY + Math.floor(Math.random() * (CONFIG.GRID_ROWS - marginY * 2));
+      if (state.grid[this.gridIndex(gx, gy)] !== CELL_TYPE.UNCLAIMED) continue;
+      const tooClose = state.crystalNodes.some((n) => !n.captured && Math.hypot(n.gx - gx, n.gy - gy) < 5);
+      if (!tooClose) {
+        chosen = { gx, gy };
+        break;
+      }
+    }
+
+    if (!chosen) return;
+    const pos = this.gridToWorldCenter(chosen.gx, chosen.gy);
+    state.crystalNodes.push({
+      type,
+      gx: chosen.gx,
+      gy: chosen.gy,
+      x: pos.x,
+      y: pos.y,
+      phase: Math.random() * Math.PI * 2,
+      sparkleTimer: Math.random() * 0.4,
+      captured: false
+    });
   },
 
   pickHazardPosition(existing, minDist = 85) {
@@ -906,7 +1009,7 @@ const CollisionSystem = {
 
   checkHazardCollisions(state) {
     const player = state.player;
-    if (player.invulnTimer > 0 || !player.isTrailing) {
+    if (player.invulnTimer > 0 || player.prismShieldTimer > 0 || !player.isTrailing) {
       return null;
     }
 
@@ -1001,8 +1104,15 @@ const UpdateSystem = {
     if (state.player.invulnTimer > 0) {
       state.player.invulnTimer = Math.max(0, state.player.invulnTimer - dt);
     }
+    if (state.player.azureSpeedTimer > 0) {
+      state.player.azureSpeedTimer = Math.max(0, state.player.azureSpeedTimer - dt);
+    }
+    if (state.player.prismShieldTimer > 0) {
+      state.player.prismShieldTimer = Math.max(0, state.player.prismShieldTimer - dt);
+    }
 
     this.updatePlayerWheel(state, dt, dom);
+    this.updateCollectibles(state, dt);
     this.updateShards(state, dt);
     this.updateChutes(state, dt, dom);
 
@@ -1083,7 +1193,8 @@ const UpdateSystem = {
       }
     }
 
-    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * state.settings.speedMultiplier * dt;
+    const speedBoost = player.azureSpeedTimer > 0 ? 1.4 : 1.0;
+    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * state.settings.speedMultiplier * speedBoost * dt;
 
     while (player.moveProgress >= 1) {
       const prevGx = player.gx;
@@ -1403,22 +1514,11 @@ const UpdateSystem = {
       this.spawnChuteStream(state, rPos.x, rPos.y, state.chutes.ember, '#ff9f43', 10);
     }
 
-    // Check captured crystal nodes (route energy to their side's chute)
-    let nodesCapturedNow = 0;
+    // Check captured collectibles (enclosing inside territory also collects them)
     for (let i = 0; i < state.crystalNodes.length; i++) {
       const node = state.crystalNodes[i];
       if (!node.captured && state.grid[LevelManager.gridIndex(node.gx, node.gy)] === CELL_TYPE.CAPTURED) {
-        node.captured = true;
-        nodesCapturedNow++;
-        gainedScore += 450;
-        const isLeftNode = node.gx < CONFIG.GRID_COLS / 2;
-        const targetChute = isLeftNode ? state.chutes.azure : state.chutes.ember;
-        const streamColor = isLeftNode ? '#38bdf8' : '#ffb703';
-        targetChute.charge = Math.min(100, targetChute.charge + 14);
-        targetChute.pulse = 1.0;
-        this.spawnSparkBurst(state, node.x, node.y, PALETTE.nodeGold, 18);
-        this.spawnChuteStream(state, node.x, node.y, targetChute, streamColor, 10);
-        this.spawnFloatingText(state, node.x, node.y - 12, '+450 NODE!', PALETTE.nodeGold);
+        this.collectItem(state, node);
       }
     }
 
@@ -1444,9 +1544,7 @@ const UpdateSystem = {
       wheelEnergy.core
     );
 
-    if (nodesCapturedNow > 0) {
-      AudioSystem.playNodeCollect();
-    } else {
+    if (areaRatio > 0) {
       AudioSystem.playCapture(areaRatio);
     }
 
@@ -1557,6 +1655,94 @@ const UpdateSystem = {
       }
     }
     return null;
+  },
+
+  updateCollectibles(state, dt) {
+    const player = state.player;
+    let activeCount = 0;
+
+    for (let i = 0; i < state.crystalNodes.length; i++) {
+      const item = state.crystalNodes[i];
+      if (item.captured) continue;
+      activeCount++;
+
+      const spec = COLLECTIBLE_CATALOG[item.type] || COLLECTIBLE_CATALOG.amethyst;
+
+      // Sparkling micro-particles around floating collectible
+      item.sparkleTimer -= dt;
+      if (item.sparkleTimer <= 0) {
+        item.sparkleTimer = 0.28 + Math.random() * 0.28;
+        state.particles.push({
+          x: item.x + (Math.random() - 0.5) * 16,
+          y: item.y + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -18 - Math.random() * 18,
+          life: 0.42,
+          maxLife: 0.42,
+          size: 1.5 + Math.random() * 1.4,
+          color: spec.outline
+        });
+      }
+
+      // Direct Boundary Wheel pickup
+      if (Math.hypot(item.x - player.px, item.y - player.py) < 20) {
+        this.collectItem(state, item);
+      }
+    }
+
+    // Periodically spawn a fresh collectible in remaining unclaimed territory
+    if (activeCount < 4 && state.capturedPercent < 88) {
+      state.collectibleRespawnTimer += dt;
+      if (state.collectibleRespawnTimer >= 10) {
+        state.collectibleRespawnTimer = 0;
+        LevelManager.spawnSingleCollectible(state);
+      }
+    }
+  },
+
+  collectItem(state, item) {
+    if (item.captured) return;
+    item.captured = true;
+
+    const spec = COLLECTIBLE_CATALOG[item.type] || COLLECTIBLE_CATALOG.amethyst;
+    const isLeft = item.gx < CONFIG.GRID_COLS / 2;
+    const targetChute = isLeft ? state.chutes.azure : state.chutes.ember;
+    const chuteColor = isLeft ? '#38f2d8' : '#ffb703';
+
+    AudioSystem.playCollectible(item.type);
+    this.spawnSparkBurst(state, item.x, item.y, spec.color, 20);
+    this.spawnChuteStream(state, item.x, item.y, targetChute, chuteColor, 8);
+
+    if (item.type === COLLECTIBLE_TYPE.AMETHYST) {
+      state.score += 250;
+      targetChute.charge = Math.min(100, targetChute.charge + 5);
+      this.spawnFloatingText(state, item.x, item.y - 12, '+250 AMETHYST!', spec.outline);
+    } else if (item.type === COLLECTIBLE_TYPE.AZURE) {
+      state.score += 150;
+      state.player.azureSpeedTimer = 7.0;
+      targetChute.charge = Math.min(100, targetChute.charge + 6);
+      this.spawnFloatingText(state, item.x, item.y - 12, 'AZURE SPEED x1.4!', spec.outline);
+    } else if (item.type === COLLECTIBLE_TYPE.EMERALD) {
+      if (state.lives < CONFIG.INITIAL_LIVES) {
+        state.lives += 1;
+        this.spawnFloatingText(state, item.x, item.y - 12, '+1 ENERGY UNIT!', spec.outline);
+      } else {
+        state.score += 350;
+        state.chutes.azure.charge = Math.min(100, state.chutes.azure.charge + 7);
+        state.chutes.ember.charge = Math.min(100, state.chutes.ember.charge + 7);
+        this.spawnFloatingText(state, item.x, item.y - 12, '+350 ENERGY FULL!', spec.outline);
+      }
+    } else if (item.type === COLLECTIBLE_TYPE.GOLDEN) {
+      state.score += 850;
+      targetChute.charge = Math.min(100, targetChute.charge + 10);
+      this.spawnColourfulCrystalBurst(state, item.x, item.y, 24);
+      this.spawnFloatingText(state, item.x, item.y - 12, '+850 GOLDEN GEODE!', spec.outline);
+    } else if (item.type === COLLECTIBLE_TYPE.PRISM) {
+      state.score += 200;
+      state.player.prismShieldTimer = 6.5;
+      this.spawnColourfulCrystalBurst(state, item.x, item.y, 22);
+      this.spawnFloatingText(state, item.x, item.y - 12, 'PRISM SHIELD!', spec.outline);
+    }
   },
 
   updateShards(state, dt) {
@@ -2367,6 +2553,7 @@ const RenderSystem = {
     // 7. Crystal-Facet Planimeter Arrays (4 Corner Measurement Arrays) + Equilibrium Guide & % Badge
     this.renderPlanimeterArrays(ctx, state);
     this.renderEquilibriumGuide(ctx, state);
+    this.renderActivePowerupBadges(ctx, state);
     this.renderTerritoryBadge(ctx, state);
 
     // 8. Two Competing Energy Output Chutes
@@ -3099,32 +3286,154 @@ const RenderSystem = {
     ctx.restore();
   },
 
+  renderActivePowerupBadges(ctx, state) {
+    const p = state.player;
+    const badges = [];
+    if (p.azureSpeedTimer > 0) {
+      badges.push({ text: `AZURE SPEED ${p.azureSpeedTimer.toFixed(1)}s`, color: '#38bdf8' });
+    }
+    if (p.prismShieldTimer > 0) {
+      badges.push({ text: `PRISM SHIELD ${p.prismShieldTimer.toFixed(1)}s`, color: '#ff70d9' });
+    }
+    if (badges.length === 0) return;
+
+    ctx.save();
+    for (let i = 0; i < badges.length; i++) {
+      const b = badges[i];
+      const bx = CONFIG.ARENA_X + 8 + i * 130;
+      const by = CONFIG.ARENA_Y - 38;
+      ctx.fillStyle = 'rgba(12, 24, 58, 0.9)';
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 1.4;
+      this.drawRoundedTilePath(ctx, bx, by, 124, 22, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = b.color;
+      ctx.font = '700 9.5px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(b.text, bx + 62, by + 14.5);
+    }
+    ctx.restore();
+  },
+
   renderCrystalNodes(ctx, state) {
     for (let i = 0; i < state.crystalNodes.length; i++) {
-      const node = state.crystalNodes[i];
-      if (node.captured) continue;
+      const item = state.crystalNodes[i];
+      if (item.captured) continue;
 
-      const pulse = 1 + Math.sin(state.elapsedTime * 3.8 + node.phase) * 0.14;
+      const spec = COLLECTIBLE_CATALOG[item.type] || COLLECTIBLE_CATALOG.amethyst;
+      const bobY = Math.sin(state.elapsedTime * 3.2 + item.phase) * 4.2;
+      const pulse = 1 + Math.sin(state.elapsedTime * 4.1 + item.phase) * 0.1;
+
       ctx.save();
-      ctx.translate(node.x, node.y);
-      ctx.scale(pulse, pulse);
 
-      ctx.shadowColor = PALETTE.nodeGold;
-      ctx.shadowBlur = 14;
-      ctx.fillStyle = PALETTE.nodeGold;
+      // Soft floating shadow ellipse beneath collectible
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
       ctx.beginPath();
-      for (let k = 0; k < 6; k++) {
-        const a = (k * Math.PI) / 3 + state.elapsedTime * 0.6;
-        const r = k % 2 === 0 ? 9 : 6.5;
-        if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-      }
-      ctx.closePath();
+      ctx.ellipse(item.x, item.y + 11, 8 - bobY * 0.25, 3, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#fff8dc';
+      ctx.translate(item.x, item.y + bobY);
+      ctx.scale(pulse, pulse);
+
+      // Glowing outer aura halo
+      ctx.shadowColor = spec.glow;
+      ctx.shadowBlur = 18;
+
+      if (item.type === COLLECTIBLE_TYPE.AMETHYST) {
+        // 1. Amethyst Shard: Elongated faceted violet crystal shard
+        ctx.fillStyle = spec.color;
+        ctx.beginPath();
+        ctx.moveTo(0, -11);
+        ctx.lineTo(7, -2);
+        ctx.lineTo(4.5, 9);
+        ctx.lineTo(0, 11);
+        ctx.lineTo(-4.5, 9);
+        ctx.lineTo(-7, -2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = spec.outline;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else if (item.type === COLLECTIBLE_TYPE.AZURE) {
+        // 2. Azure Crystal: Sleek speed-chevron sapphire crystal
+        ctx.fillStyle = spec.color;
+        ctx.beginPath();
+        ctx.moveTo(0, -11);
+        ctx.lineTo(9.5, 1);
+        ctx.lineTo(3.5, 10);
+        ctx.lineTo(0, 6.5);
+        ctx.lineTo(-3.5, 10);
+        ctx.lineTo(-9.5, 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = spec.outline;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else if (item.type === COLLECTIBLE_TYPE.EMERALD) {
+        // 3. Emerald Crystal: Hexagonal jade energy gem
+        ctx.fillStyle = spec.color;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (k * Math.PI) / 3 + Math.PI / 6;
+          const r = 9.5;
+          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = spec.outline;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else if (item.type === COLLECTIBLE_TYPE.GOLDEN) {
+        // 4. Golden Geode: Ornate hollow gold geode ring with crystal facets
+        ctx.rotate(state.elapsedTime * 0.7);
+        ctx.fillStyle = spec.color;
+        ctx.beginPath();
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4;
+          const r = k % 2 === 0 ? 11 : 7.5;
+          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = spec.outline;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // 5. Prism Crystal: Iridescent rotating octahedron with rainbow halo
+        const prismHue = (state.elapsedTime * 140) % 360;
+        ctx.strokeStyle = `hsl(${prismHue}, 95%, 72%)`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.rotate(state.elapsedTime * 1.4);
+        ctx.fillStyle = `hsl(${(prismHue + 45) % 360}, 90%, 68%)`;
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(9, 0);
+        ctx.lineTo(0, 10);
+        ctx.lineTo(-9, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // Luminous inner crystal glint
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -3327,6 +3636,41 @@ const RenderSystem = {
         ctx.arc(Math.cos(oa) * 18.5, Math.sin(oa) * 18.5, 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    // 4B. Active Power-up Visual Auras around Boundary Wheel (Prism Shield & Azure Speed)
+    if (p.prismShieldTimer > 0) {
+      const hue = (state.elapsedTime * 160) % 360;
+      ctx.save();
+      ctx.rotate(state.elapsedTime * 2.2);
+      ctx.strokeStyle = `hsl(${hue}, 95%, 72%)`;
+      ctx.shadowColor = `hsl(${hue}, 95%, 65%)`;
+      ctx.shadowBlur = 16;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4;
+        const r = 21;
+        if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (p.azureSpeedTimer > 0) {
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 4]);
+      ctx.lineDashOffset = -state.elapsedTime * 48;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
     }
 
