@@ -8,7 +8,7 @@
 </head>
 <body>
   <div id="game-shell" class="game-shell">
-    <!-- Top Game HUD -->
+    <!-- Top Game HUD (visible during gameplay) -->
     <header id="game-hud" class="game-hud" aria-label="Game Status HUD">
       <div class="hud-brand">
         <div class="hud-crystal-icon" aria-hidden="true"></div>
@@ -72,36 +72,6 @@
       <div id="canvas-frame" class="canvas-frame">
         <canvas id="game-canvas" width="1200" height="720" aria-label="Crystal Hollow Geode Arena"></canvas>
 
-        <!-- State Overlay: Main Menu / Level Hub -->
-        <section id="overlay-menu" class="game-overlay active" aria-labelledby="menu-heading">
-          <div class="overlay-panel">
-            <div class="panel-emblem" aria-hidden="true"></div>
-            <p class="panel-eyebrow">Geode Territory Capture</p>
-            <h2 id="menu-heading" class="panel-title">Crystal Hollow</h2>
-            <p class="panel-subtitle">The Geode Trails</p>
-            <p class="panel-desc">
-              Pilot the glowing <strong>Boundary Wheel</strong> across the crystalline floor to carve glowing geode trails
-              and seal off unclaimed cavern space. Channel crystal nodes into your <strong>Aether Chute</strong> before
-              the competing <strong>Surge Chute</strong> overloads, and dodge the bouncing <strong>Resonant Crystal Shards</strong>.
-            </p>
-
-            <div class="controls-legend">
-              <div class="legend-item"><kbd>WASD</kbd> / <kbd>Arrows</kbd> <span>Steer Wheel</span></div>
-              <div class="legend-item"><kbd>P</kbd> / <kbd>Esc</kbd> <span>Pause</span></div>
-              <div class="legend-item"><kbd>M</kbd> <span>Sound</span></div>
-            </div>
-
-            <div class="level-selector">
-              <span class="selector-label">Select Chamber</span>
-              <div id="level-buttons" class="level-buttons"></div>
-            </div>
-
-            <div class="panel-actions">
-              <button id="btn-start" class="primary-btn" type="button">Enter Chamber</button>
-            </div>
-          </div>
-        </section>
-
         <!-- State Overlay: Paused -->
         <section id="overlay-pause" class="game-overlay" aria-labelledby="pause-heading">
           <div class="overlay-panel compact-panel">
@@ -111,7 +81,7 @@
             <div class="panel-actions">
               <button id="btn-resume" class="primary-btn" type="button">Resume</button>
               <button id="btn-restart-level" class="secondary-btn" type="button">Restart Chamber</button>
-              <button id="btn-quit-menu" class="ghost-btn" type="button">Main Hub</button>
+              <button id="btn-quit-menu" class="ghost-btn" type="button">Main Menu</button>
             </div>
           </div>
         </section>
@@ -137,7 +107,7 @@
             </div>
             <div class="panel-actions">
               <button id="btn-next-level" class="primary-btn" type="button">Next Chamber</button>
-              <button id="btn-complete-menu" class="ghost-btn" type="button">Main Hub</button>
+              <button id="btn-complete-menu" class="ghost-btn" type="button">Main Menu</button>
             </div>
           </div>
         </section>
@@ -164,7 +134,7 @@
             </div>
             <div class="panel-actions">
               <button id="btn-retry" class="primary-btn" type="button">Retry Chamber</button>
-              <button id="btn-gameover-menu" class="ghost-btn" type="button">Main Hub</button>
+              <button id="btn-gameover-menu" class="ghost-btn" type="button">Main Menu</button>
             </div>
           </div>
         </section>
@@ -181,6 +151,234 @@
       </div>
     </main>
   </div>
+
+  <!-- Full-Screen Fantasy Main Menu Experience -->
+  <section id="overlay-menu" class="fantasy-menu active" aria-labelledby="menu-heading">
+    <canvas id="menu-bg-canvas" class="menu-bg-canvas" aria-hidden="true"></canvas>
+    <div class="menu-vignette" aria-hidden="true"></div>
+
+    <div class="menu-stage">
+      <!-- Ornate Fantasy Title Crest -->
+      <header class="menu-hero">
+        <div class="hero-crest" aria-hidden="true">
+          <svg viewBox="0 0 120 74" class="crest-svg">
+            <defs>
+              <linearGradient id="crestGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#c4fff7" />
+                <stop offset="48%" stop-color="#38f2d8" />
+                <stop offset="100%" stop-color="#a855f7" />
+              </linearGradient>
+            </defs>
+            <path d="M60 4 L73 28 L60 66 L47 28 Z" fill="url(#crestGrad)" opacity="0.95" />
+            <path d="M44 18 L52 34 L40 58 L28 36 Z" fill="#7c4dff" opacity="0.82" />
+            <path d="M76 18 L92 36 L80 58 L68 34 Z" fill="#2dd4bf" opacity="0.82" />
+            <path d="M12 46 L34 40 L26 62 Z" fill="#f472b6" opacity="0.65" />
+            <path d="M108 46 L86 40 L94 62 Z" fill="#38bdf8" opacity="0.65" />
+            <circle cx="60" cy="30" r="3.5" fill="#ffffff" />
+          </svg>
+        </div>
+
+        <h1 id="menu-heading" class="fantasy-title" data-text="CRYSTAL HOLLOW">CRYSTAL HOLLOW</h1>
+
+        <div class="title-divider">
+          <span class="divider-line"></span>
+          <span class="divider-gem" aria-hidden="true"></span>
+          <p class="fantasy-subtitle">The Geode Trails</p>
+          <span class="divider-gem" aria-hidden="true"></span>
+          <span class="divider-line"></span>
+        </div>
+      </header>
+
+      <!-- Primary Menu View: 5 Crystal Fantasy Buttons -->
+      <nav id="menu-view-home" class="menu-view active" aria-label="Main Menu">
+        <div class="menu-button-stack">
+          <button id="btn-start" class="crystal-btn crystal-btn-play" type="button">
+            <span class="btn-glow-edge" aria-hidden="true"></span>
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28">
+                <polygon points="8,4 24,14 8,24 11,14" fill="currentColor" />
+              </svg>
+            </span>
+            <span class="btn-text-group">
+              <span class="btn-label">Play</span>
+              <span id="menu-active-chamber" class="btn-meta">Chamber 01 &bull; Amethyst Threshold</span>
+            </span>
+            <span class="btn-chevron" aria-hidden="true">&#10095;</span>
+          </button>
+
+          <button id="btn-menu-levels" class="crystal-btn crystal-btn-levels" type="button">
+            <span class="btn-glow-edge" aria-hidden="true"></span>
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28">
+                <polygon points="14,3 20,11 16,25 12,25 8,11" fill="currentColor" opacity="0.95" />
+                <polygon points="6,11 10,16 8,24 4,22 3,15" fill="currentColor" opacity="0.7" />
+                <polygon points="22,11 25,15 24,22 20,24 18,16" fill="currentColor" opacity="0.7" />
+              </svg>
+            </span>
+            <span class="btn-text-group">
+              <span class="btn-label">Level Selection</span>
+              <span class="btn-meta">4 Crystalline Chambers</span>
+            </span>
+            <span class="btn-chevron" aria-hidden="true">&#10095;</span>
+          </button>
+
+          <button id="btn-menu-howto" class="crystal-btn crystal-btn-howto" type="button">
+            <span class="btn-glow-edge" aria-hidden="true"></span>
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28">
+                <path d="M5 6 C9 4, 13 6, 14 8 C15 6, 19 4, 23 6 L23 21 C19 19, 15 21, 14 23 C13 21, 9 19, 5 21 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+                <line x1="14" y1="8" x2="14" y2="23" stroke="currentColor" stroke-width="1.8" />
+                <polygon points="14,2 16,5 14,7 12,5" fill="currentColor" />
+              </svg>
+            </span>
+            <span class="btn-text-group">
+              <span class="btn-label">How to Play</span>
+              <span class="btn-meta">Trails, Chutes &amp; Shards</span>
+            </span>
+            <span class="btn-chevron" aria-hidden="true">&#10095;</span>
+          </button>
+
+          <button id="btn-menu-settings" class="crystal-btn crystal-btn-settings" type="button">
+            <span class="btn-glow-edge" aria-hidden="true"></span>
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28">
+                <polygon points="14,3 17,9 24,9 20,14 24,19 17,19 14,25 11,19 4,19 8,14 4,9 11,9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" />
+                <polygon points="14,10 18,14 14,18 10,14" fill="currentColor" />
+              </svg>
+            </span>
+            <span class="btn-text-group">
+              <span class="btn-label">Settings</span>
+              <span class="btn-meta">Audio, FX &amp; Wheel Speed</span>
+            </span>
+            <span class="btn-chevron" aria-hidden="true">&#10095;</span>
+          </button>
+
+          <button id="btn-menu-credits" class="crystal-btn crystal-btn-credits" type="button">
+            <span class="btn-glow-edge" aria-hidden="true"></span>
+            <span class="btn-icon" aria-hidden="true">
+              <svg viewBox="0 0 28 28">
+                <polygon points="14,2 17,10 26,11 19,17 21,25 14,21 7,25 9,17 2,11 11,10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" />
+                <circle cx="14" cy="14" r="2.6" fill="currentColor" />
+              </svg>
+            </span>
+            <span class="btn-text-group">
+              <span class="btn-label">Credits</span>
+              <span class="btn-meta">Artisans of the Hollow</span>
+            </span>
+            <span class="btn-chevron" aria-hidden="true">&#10095;</span>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Sub-View: Level Selection -->
+      <section id="menu-view-levels" class="menu-view menu-subpanel" aria-labelledby="levels-heading">
+        <div class="subpanel-header">
+          <h2 id="levels-heading" class="subpanel-title">Chamber Selection</h2>
+          <p class="subpanel-desc">Choose a geode depth to enter and stabilize.</p>
+        </div>
+        <div id="level-buttons" class="chamber-grid"></div>
+        <div class="subpanel-footer">
+          <button class="crystal-back-btn" data-menu-back type="button">&#8592; Back to Menu</button>
+          <button id="btn-launch-selected" class="primary-btn" type="button">Enter Selected Chamber</button>
+        </div>
+      </section>
+
+      <!-- Sub-View: How to Play -->
+      <section id="menu-view-howto" class="menu-view menu-subpanel" aria-labelledby="howto-heading">
+        <div class="subpanel-header">
+          <h2 id="howto-heading" class="subpanel-title">Way of the Boundary Wheel</h2>
+          <p class="subpanel-desc">Master the crystalline currents before the Surge Chute overwhelms the cavern.</p>
+        </div>
+        <div class="howto-grid">
+          <article class="howto-card">
+            <h3>1. Carve Geode Trails</h3>
+            <p>Steer with <kbd>WASD</kbd> or <kbd>Arrow Keys</kbd> (or touch D-pad). Venture into unclaimed floor and return to any crystal wall to crystallize enclosed territory.</p>
+          </article>
+          <article class="howto-card">
+            <h3>2. Competing Output Chutes</h3>
+            <p>Sealing territory &amp; golden <strong>Crystal Nodes</strong> powers your left <strong>Aether Chute</strong> and drains pressure from the rival <strong>Surge Chute</strong>.</p>
+          </article>
+          <article class="howto-card">
+            <h3>3. Dodge Resonant Shards</h3>
+            <p>Spinning magenta shards bounce across unclaimed space. If a shard touches your wheel or open trail, you lose a Resonance Shield.</p>
+          </article>
+        </div>
+        <div class="subpanel-footer">
+          <button class="crystal-back-btn" data-menu-back type="button">&#8592; Back to Menu</button>
+        </div>
+      </section>
+
+      <!-- Sub-View: Settings -->
+      <section id="menu-view-settings" class="menu-view menu-subpanel" aria-labelledby="settings-heading">
+        <div class="subpanel-header">
+          <h2 id="settings-heading" class="subpanel-title">Chamber Settings</h2>
+          <p class="subpanel-desc">Tune resonance audio, visual magic, and wheel responsiveness.</p>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div>
+              <strong>Crystal Sound Effects</strong>
+              <span>Procedural harmonic chimes &amp; shard impacts</span>
+            </div>
+            <button id="setting-sfx" class="setting-toggle active" type="button">ON</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Cavern FX Quality</strong>
+              <span>Aurora ribbons, fog plumes &amp; particle density</span>
+            </div>
+            <button id="setting-fx" class="setting-toggle active" type="button">HIGH</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Impact Screen Shake</strong>
+              <span>Subtle tremor on shield fracture &amp; surges</span>
+            </div>
+            <button id="setting-shake" class="setting-toggle active" type="button">ON</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Boundary Wheel Speed</strong>
+              <span>Traversal pace across grid intersections</span>
+            </div>
+            <button id="setting-speed" class="setting-toggle active" type="button">STANDARD</button>
+          </div>
+        </div>
+        <div class="subpanel-footer">
+          <button class="crystal-back-btn" data-menu-back type="button">&#8592; Back to Menu</button>
+        </div>
+      </section>
+
+      <!-- Sub-View: Credits -->
+      <section id="menu-view-credits" class="menu-view menu-subpanel" aria-labelledby="credits-heading">
+        <div class="subpanel-header">
+          <h2 id="credits-heading" class="subpanel-title">Chronicles &amp; Credits</h2>
+          <p class="subpanel-desc">Crafted in pure HTML5 Canvas, CSS3 &amp; Vanilla JavaScript.</p>
+        </div>
+        <div class="credits-scroll">
+          <div class="credit-item">
+            <span class="credit-role">Game Concept &amp; Architecture</span>
+            <strong class="credit-name">Crystal Hollow Studio</strong>
+          </div>
+          <div class="credit-item">
+            <span class="credit-role">Crystalline Cavern &amp; Aurora Engine</span>
+            <strong class="credit-name">HTML5 2D Canvas Renderer</strong>
+          </div>
+          <div class="credit-item">
+            <span class="credit-role">Harmonic Resonance Audio</span>
+            <strong class="credit-name">Web Audio Procedural Synth</strong>
+          </div>
+          <div class="credit-item">
+            <span class="credit-role">Interface &amp; Fantasy Typography</span>
+            <strong class="credit-name">CSS3 Glass &amp; Prismatic UI</strong>
+          </div>
+        </div>
+        <div class="subpanel-footer">
+          <button class="crystal-back-btn" data-menu-back type="button">&#8592; Back to Menu</button>
+        </div>
+      </section>
+    </div>
+  </section>
 
   <script defer src="game.js"></script>
 </body>

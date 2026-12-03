@@ -235,7 +235,12 @@ function createGameState() {
     shakeTimer: 0,
     shakeIntensity: 0,
     elapsedTime: 0,
-    dirtyTerritory: true
+    dirtyTerritory: true,
+    settings: {
+      fxHigh: true,
+      screenShake: true,
+      speedMultiplier: 1.0
+    }
   };
 }
 
@@ -779,7 +784,7 @@ const UpdateSystem = {
       return;
     }
 
-    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * dt;
+    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * state.settings.speedMultiplier * dt;
 
     while (player.moveProgress >= 1) {
       const prevGx = player.gx;
@@ -1092,8 +1097,10 @@ const UpdateSystem = {
   handlePlayerHit(state, dom, reasonText) {
     const player = state.player;
     AudioSystem.playDamage();
-    state.shakeTimer = 0.35;
-    state.shakeIntensity = 7;
+    if (state.settings.screenShake) {
+      state.shakeTimer = 0.35;
+      state.shakeIntensity = 7;
+    }
 
     this.spawnSparkBurst(state, player.px, player.py, PALETTE.surgeRose, 24);
     this.spawnFloatingText(state, player.px, player.py - 14, reasonText, PALETTE.surgeRose);
@@ -1783,6 +1790,407 @@ const RenderSystem = {
 };
 
 /* ============================================================================
+ * 8B. MENU BACKDROP SYSTEM (Magical Crystal Cave Title Scene)
+ * ========================================================================== */
+
+const MenuBackdropSystem = {
+  canvas: null,
+  ctx: null,
+  width: 1280,
+  height: 720,
+  time: 0,
+  mouseOffsetX: 0,
+  mouseOffsetY: 0,
+  geodes: [],
+  floatingCrystals: [],
+  particles: [],
+  fogPlumes: [],
+  formations: [],
+
+  init(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.resize();
+    this.seedScene();
+
+    window.addEventListener('pointermove', (e) => {
+      if (!this.width || !this.height) return;
+      const nx = (e.clientX / window.innerWidth - 0.5) * 2;
+      const ny = (e.clientY / window.innerHeight - 0.5) * 2;
+      this.mouseOffsetX = nx * 18;
+      this.mouseOffsetY = ny * 12;
+    });
+  },
+
+  resize() {
+    if (!this.canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.canvas.width = Math.max(1, Math.floor(this.width * dpr));
+    this.canvas.height = Math.max(1, Math.floor(this.height * dpr));
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  },
+
+  seedScene() {
+    // Slowly rotating background geodes
+    this.geodes = [
+      { rx: 0.16, ry: 0.28, radius: 108, teeth: 14, angle: 0.2, speed: 0.08, hueA: '#38f2d8', hueB: '#7c4dff', alpha: 0.34 },
+      { rx: 0.84, ry: 0.34, radius: 132, teeth: 18, angle: 1.4, speed: -0.06, hueA: '#f472b6', hueB: '#8b5cf6', alpha: 0.32 },
+      { rx: 0.5, ry: 0.58, radius: 185, teeth: 22, angle: 0.8, speed: 0.04, hueA: '#22d3ee', hueB: '#a855f7', alpha: 0.18 }
+    ];
+
+    // Floating glowing crystals
+    const hues = ['#38f2d8', '#a855f7', '#f472b6', '#38bdf8', '#fbbf24', '#34d399'];
+    this.floatingCrystals = [];
+    for (let i = 0; i < 20; i++) {
+      const depth = 0.35 + Math.random() * 0.65;
+      this.floatingCrystals.push({
+        rx: 0.05 + Math.random() * 0.9,
+        ry: 0.08 + Math.random() * 0.84,
+        size: (11 + Math.random() * 20) * depth,
+        depth,
+        phase: Math.random() * Math.PI * 2,
+        bobSpeed: 0.7 + Math.random() * 0.9,
+        bobAmp: 8 + Math.random() * 14,
+        driftX: (Math.random() - 0.5) * 0.008,
+        angle: (Math.random() - 0.5) * 0.7,
+        spin: (Math.random() - 0.5) * 0.22,
+        hue: hues[i % hues.length]
+      });
+    }
+
+    // Soft magical fog plumes
+    this.fogPlumes = [
+      { rx: 0.2, ry: 0.82, rad: 0.32, speed: 0.015, phase: 0.0, color: 'rgba(56, 242, 216, 0.11)' },
+      { rx: 0.55, ry: 0.86, rad: 0.36, speed: -0.012, phase: 1.8, color: 'rgba(139, 92, 246, 0.12)' },
+      { rx: 0.82, ry: 0.78, rad: 0.3, speed: 0.014, phase: 3.1, color: 'rgba(244, 114, 182, 0.09)' },
+      { rx: 0.36, ry: 0.42, rad: 0.28, speed: -0.009, phase: 4.5, color: 'rgba(34, 211, 238, 0.07)' },
+      { rx: 0.7, ry: 0.36, rad: 0.26, speed: 0.01, phase: 2.4, color: 'rgba(168, 85, 247, 0.08)' }
+    ];
+
+    // Crystal spire formations along edges & floor
+    this.formations = [
+      { rx: 0.04, ry: 1.02, scale: 1.35, tilt: 0.18, hue: '#7c4dff', top: false },
+      { rx: 0.11, ry: 1.03, scale: 1.05, tilt: 0.32, hue: '#38f2d8', top: false },
+      { rx: 0.21, ry: 1.04, scale: 0.8, tilt: 0.12, hue: '#ec4899', top: false },
+      { rx: 0.79, ry: 1.04, scale: 0.85, tilt: -0.14, hue: '#38bdf8', top: false },
+      { rx: 0.89, ry: 1.03, scale: 1.15, tilt: -0.28, hue: '#a855f7', top: false },
+      { rx: 0.96, ry: 1.02, scale: 1.4, tilt: -0.16, hue: '#2dd4bf', top: false },
+      { rx: 0.08, ry: -0.02, scale: 1.0, tilt: 2.85, hue: '#8b5cf6', top: true },
+      { rx: 0.18, ry: -0.03, scale: 0.75, tilt: 2.95, hue: '#2dd4bf', top: true },
+      { rx: 0.82, ry: -0.03, scale: 0.78, tilt: -2.95, hue: '#f472b6', top: true },
+      { rx: 0.92, ry: -0.02, scale: 1.05, tilt: -2.85, hue: '#38bdf8', top: true }
+    ];
+
+    // Animated rising arcane particles
+    this.particles = [];
+    for (let i = 0; i < 95; i++) {
+      this.particles.push(this.createParticle(true));
+    }
+  },
+
+  createParticle(randomY = false) {
+    const palette = ['#8ffef0', '#d8b4fe', '#f9a8d4', '#7dd3fc', '#fde68a'];
+    return {
+      x: Math.random() * (this.width || 1280),
+      y: randomY ? Math.random() * (this.height || 720) : (this.height || 720) + 12,
+      r: 0.9 + Math.random() * 2.4,
+      vy: -(16 + Math.random() * 34),
+      vx: (Math.random() - 0.5) * 16,
+      alpha: 0.25 + Math.random() * 0.7,
+      twinklePhase: Math.random() * Math.PI * 2,
+      color: palette[Math.floor(Math.random() * palette.length)]
+    };
+  },
+
+  updateAndRender(dt, fxHigh) {
+    if (!this.ctx) return;
+    this.time += dt;
+    const ctx = this.ctx;
+    const w = this.width;
+    const h = this.height;
+
+    // 1. Deep Luminous Cavern Gradient
+    const sky = ctx.createRadialGradient(w * 0.5, h * 0.38, 30, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+    sky.addColorStop(0, '#181442');
+    sky.addColorStop(0.45, '#0c102d');
+    sky.addColorStop(0.8, '#07091b');
+    sky.addColorStop(1, '#03040c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2. Aurora-Like Lighting Curtains
+    this.renderAurora(ctx, w, h, fxHigh);
+
+    // 3. Slowly Rotating Hollow Geodes
+    this.renderRotatingGeodes(ctx, w, h, dt);
+
+    // 4. Crystal Cave Formations (Stalagmites & Stalactites)
+    this.renderCrystalFormations(ctx, w, h);
+
+    // 5. Floating Glowing Crystals
+    this.renderFloatingCrystals(ctx, w, h, dt);
+
+    // 6. Soft Magical Fog
+    if (fxHigh) {
+      this.renderMagicalFog(ctx, w, h);
+    }
+
+    // 7. Animated Arcane Particles
+    this.renderParticles(ctx, w, h, dt, fxHigh);
+  },
+
+  renderAurora(ctx, w, h, fxHigh) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const ribbons = [
+      { baseY: h * 0.22, amp: 38, freq: 0.0032, speed: 0.45, height: h * 0.28, colorA: 'rgba(45, 242, 216, 0.22)', colorB: 'rgba(56, 189, 248, 0.0)' },
+      { baseY: h * 0.28, amp: 46, freq: 0.0026, speed: -0.35, height: h * 0.32, colorA: 'rgba(168, 85, 247, 0.20)', colorB: 'rgba(168, 85, 247, 0.0)' },
+      { baseY: h * 0.18, amp: 28, freq: 0.0041, speed: 0.55, height: h * 0.24, colorA: 'rgba(244, 63, 142, 0.15)', colorB: 'rgba(244, 63, 142, 0.0)' }
+    ];
+
+    const count = fxHigh ? ribbons.length : 2;
+    const step = Math.max(24, Math.floor(w / 32));
+
+    for (let r = 0; r < count; r++) {
+      const rb = ribbons[r];
+      const grad = ctx.createLinearGradient(0, rb.baseY - rb.amp, 0, rb.baseY + rb.height);
+      grad.addColorStop(0, rb.colorB);
+      grad.addColorStop(0.28, rb.colorA);
+      grad.addColorStop(1, rb.colorB);
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, rb.baseY);
+      for (let x = 0; x <= w + step; x += step) {
+        const wave = Math.sin(x * rb.freq + this.time * rb.speed + r * 1.4) * rb.amp
+          + Math.cos(x * rb.freq * 0.6 - this.time * 0.3) * (rb.amp * 0.45);
+        ctx.lineTo(x, rb.baseY + wave);
+      }
+      ctx.lineTo(w, rb.baseY + rb.height);
+      ctx.lineTo(0, rb.baseY + rb.height);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
+  },
+
+  renderRotatingGeodes(ctx, w, h, dt) {
+    for (let i = 0; i < this.geodes.length; i++) {
+      const g = this.geodes[i];
+      g.angle += g.speed * dt;
+
+      const cx = g.rx * w + this.mouseOffsetX * (0.25 + i * 0.12);
+      const cy = g.ry * h + this.mouseOffsetY * (0.25 + i * 0.12);
+      const rad = g.radius * Math.min(1.15, Math.max(0.65, w / 1200));
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(g.angle);
+      ctx.globalAlpha = g.alpha;
+
+      // Outer geode aura ring
+      const halo = ctx.createRadialGradient(0, 0, rad * 0.15, 0, 0, rad * 1.25);
+      halo.addColorStop(0, g.hueA);
+      halo.addColorStop(0.55, g.hueB);
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 1.25, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Geode outer mineral rim
+      ctx.strokeStyle = g.hueA;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = g.hueB;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.88, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inward-pointing crystal teeth around the hollow ring
+      for (let t = 0; t < g.teeth; t++) {
+        const a = (t / g.teeth) * Math.PI * 2;
+        ctx.save();
+        ctx.rotate(a);
+        ctx.fillStyle = t % 2 === 0 ? g.hueA : g.hueB;
+        ctx.beginPath();
+        ctx.moveTo(rad * 0.87, -8);
+        ctx.lineTo(rad * 0.54, 0);
+        ctx.lineTo(rad * 0.87, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Inner prismatic core
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  },
+
+  renderCrystalFormations(ctx, w, h) {
+    const scaleBase = Math.min(1.25, Math.max(0.65, Math.min(w / 1100, h / 680)));
+    for (let i = 0; i < this.formations.length; i++) {
+      const f = this.formations[i];
+      const fx = f.rx * w + this.mouseOffsetX * 0.45;
+      const fy = f.ry * h;
+      this.drawSpireCluster(ctx, fx, fy, f.tilt, f.scale * scaleBase, f.hue);
+    }
+  },
+
+  drawSpireCluster(ctx, x, y, angle, scale, hue) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(scale, scale);
+
+    const spires = [
+      { ox: -28, w: 26, h: 115, rot: -0.22 },
+      { ox: 28, w: 24, h: 105, rot: 0.24 },
+      { ox: 0, w: 34, h: 155, rot: 0 }
+    ];
+
+    for (let i = 0; i < spires.length; i++) {
+      const s = spires[i];
+      ctx.save();
+      ctx.translate(s.ox, 0);
+      ctx.rotate(s.rot);
+
+      const grad = ctx.createLinearGradient(0, -s.h, 0, 12);
+      grad.addColorStop(0, '#eefcff');
+      grad.addColorStop(0.24, hue);
+      grad.addColorStop(1, 'rgba(8, 12, 32, 0.94)');
+
+      ctx.fillStyle = grad;
+      ctx.globalAlpha = 0.82;
+      ctx.beginPath();
+      ctx.moveTo(0, -s.h);
+      ctx.lineTo(s.w * 0.58, -s.h * 0.32);
+      ctx.lineTo(s.w * 0.42, 14);
+      ctx.lineTo(-s.w * 0.42, 14);
+      ctx.lineTo(-s.w * 0.58, -s.h * 0.32);
+      ctx.closePath();
+      ctx.fill();
+
+      // Facet ridge highlight
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(0, -s.h);
+      ctx.lineTo(0, 14);
+      ctx.lineTo(-s.w * 0.42, 14);
+      ctx.lineTo(-s.w * 0.58, -s.h * 0.32);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  },
+
+  renderFloatingCrystals(ctx, w, h, dt) {
+    for (let i = 0; i < this.floatingCrystals.length; i++) {
+      const c = this.floatingCrystals[i];
+      c.rx += c.driftX * dt;
+      if (c.rx < -0.05) c.rx = 1.05;
+      if (c.rx > 1.05) c.rx = -0.05;
+      c.angle += c.spin * dt;
+
+      const x = c.rx * w + this.mouseOffsetX * c.depth;
+      const y = c.ry * h + Math.sin(this.time * c.bobSpeed + c.phase) * c.bobAmp + this.mouseOffsetY * c.depth;
+      const s = c.size;
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(c.angle);
+      ctx.globalAlpha = 0.42 + c.depth * 0.48;
+      ctx.shadowColor = c.hue;
+      ctx.shadowBlur = 18 * c.depth;
+
+      const grad = ctx.createLinearGradient(0, -s, 0, s);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.45, c.hue);
+      grad.addColorStop(1, 'rgba(15, 23, 52, 0.85)');
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, -s);
+      ctx.lineTo(s * 0.52, -s * 0.12);
+      ctx.lineTo(s * 0.36, s * 0.88);
+      ctx.lineTo(0, s * 1.1);
+      ctx.lineTo(-s * 0.36, s * 0.88);
+      ctx.lineTo(-s * 0.52, -s * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  },
+
+  renderMagicalFog(ctx, w, h) {
+    ctx.save();
+    for (let i = 0; i < this.fogPlumes.length; i++) {
+      const f = this.fogPlumes[i];
+      const cx = ((f.rx + Math.sin(this.time * f.speed * 8 + f.phase) * 0.08) * w);
+      const cy = f.ry * h + Math.cos(this.time * 0.25 + f.phase) * 14;
+      const rad = f.rad * Math.max(w, h);
+
+      const grad = ctx.createRadialGradient(cx, cy, rad * 0.05, cx, cy, rad);
+      grad.addColorStop(0, f.color);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  },
+
+  renderParticles(ctx, w, h, dt, fxHigh) {
+    const activeCount = fxHigh ? this.particles.length : Math.floor(this.particles.length * 0.55);
+    ctx.save();
+    for (let i = 0; i < activeCount; i++) {
+      const p = this.particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.y < -12 || p.x < -20 || p.x > w + 20) {
+        this.particles[i] = this.createParticle(false);
+        continue;
+      }
+
+      const twinkle = 0.55 + 0.45 * Math.sin(this.time * 3.2 + p.twinklePhase);
+      ctx.globalAlpha = p.alpha * twinkle;
+      ctx.fillStyle = p.color;
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+};
+
+/* ============================================================================
  * 9. GAME CONTROLLER (Bootstrap, Resize, & Main Loop)
  * ========================================================================== */
 
@@ -1797,12 +2205,15 @@ const GameController = {
     this.ctx = this.dom.canvas.getContext('2d');
     this.state = createGameState();
 
+    MenuBackdropSystem.init(this.dom.menuBgCanvas);
     this.buildLevelButtons();
     this.bindUiEvents();
+    this.syncSettingsUi();
     this.resizeCanvas();
 
     LevelManager.loadLevel(this.state, 0, true);
     GameStateManager.setState(this.state, GAME_STATES.MENU, this.dom);
+    this.showMenuView('home');
 
     InputHandler.init(
       () => GameStateManager.togglePause(this.state, this.dom),
@@ -1819,6 +2230,7 @@ const GameController = {
   queryDom() {
     return {
       canvas: document.getElementById('game-canvas'),
+      menuBgCanvas: document.getElementById('menu-bg-canvas'),
       hudLevel: document.getElementById('hud-level'),
       hudTerritory: document.getElementById('hud-territory'),
       hudTerritoryBar: document.getElementById('hud-territory-bar'),
@@ -1835,8 +2247,24 @@ const GameController = {
       overlayPause: document.getElementById('overlay-pause'),
       overlayLevelComplete: document.getElementById('overlay-level-complete'),
       overlayGameOver: document.getElementById('overlay-gameover'),
+      menuViewHome: document.getElementById('menu-view-home'),
+      menuViewLevels: document.getElementById('menu-view-levels'),
+      menuViewHowto: document.getElementById('menu-view-howto'),
+      menuViewSettings: document.getElementById('menu-view-settings'),
+      menuViewCredits: document.getElementById('menu-view-credits'),
+      menuActiveChamber: document.getElementById('menu-active-chamber'),
       levelButtons: document.getElementById('level-buttons'),
       btnStart: document.getElementById('btn-start'),
+      btnMenuLevels: document.getElementById('btn-menu-levels'),
+      btnMenuHowto: document.getElementById('btn-menu-howto'),
+      btnMenuSettings: document.getElementById('btn-menu-settings'),
+      btnMenuCredits: document.getElementById('btn-menu-credits'),
+      btnLaunchSelected: document.getElementById('btn-launch-selected'),
+      menuBackButtons: document.querySelectorAll('[data-menu-back]'),
+      settingSfx: document.getElementById('setting-sfx'),
+      settingFx: document.getElementById('setting-fx'),
+      settingShake: document.getElementById('setting-shake'),
+      settingSpeed: document.getElementById('setting-speed'),
       btnResume: document.getElementById('btn-resume'),
       btnRestartLevel: document.getElementById('btn-restart-level'),
       btnQuitMenu: document.getElementById('btn-quit-menu'),
@@ -1858,29 +2286,79 @@ const GameController = {
     };
   },
 
+  showMenuView(viewKey) {
+    const map = {
+      home: this.dom.menuViewHome,
+      levels: this.dom.menuViewLevels,
+      howto: this.dom.menuViewHowto,
+      settings: this.dom.menuViewSettings,
+      credits: this.dom.menuViewCredits
+    };
+    Object.values(map).forEach((el) => el.classList.remove('active'));
+    if (map[viewKey]) {
+      map[viewKey].classList.add('active');
+    }
+  },
+
   buildLevelButtons() {
     this.dom.levelButtons.innerHTML = '';
     LEVELS.forEach((lvl, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = idx === 0 ? 'level-chip selected' : 'level-chip';
-      btn.textContent = `0${lvl.id} ${lvl.name}`;
-      btn.addEventListener('click', () => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = idx === this.state.selectedLevelIndex ? 'chamber-card selected' : 'chamber-card';
+      card.style.setProperty('--chamber-accent', lvl.accentColor);
+      card.innerHTML = `
+        <div class="chamber-card-top">
+          <span class="chamber-num">Chamber 0${lvl.id}</span>
+          <span class="chamber-gem" aria-hidden="true"></span>
+        </div>
+        <div class="chamber-name">${lvl.name}</div>
+        <div class="chamber-stats">Goal ${lvl.targetPercent}% &bull; ${lvl.shardCount} Shards &bull; ${lvl.nodeCount} Nodes</div>
+      `;
+      card.addEventListener('click', () => {
+        AudioSystem.playTrailStep();
         this.state.selectedLevelIndex = idx;
-        this.dom.levelButtons.querySelectorAll('.level-chip').forEach((el, i) => {
+        this.dom.levelButtons.querySelectorAll('.chamber-card').forEach((el, i) => {
           el.classList.toggle('selected', i === idx);
         });
+        this.dom.menuActiveChamber.textContent = `Chamber 0${lvl.id} \u2022 ${lvl.name}`;
         LevelManager.loadLevel(this.state, idx, true);
       });
-      this.dom.levelButtons.appendChild(btn);
+      this.dom.levelButtons.appendChild(card);
     });
   },
 
   bindUiEvents() {
-    this.dom.btnStart.addEventListener('click', () => {
+    const startSelectedChamber = () => {
       AudioSystem.ensureContext();
+      AudioSystem.playCapture(0.15);
       LevelManager.loadLevel(this.state, this.state.selectedLevelIndex, true);
       GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
+    };
+
+    this.dom.btnStart.addEventListener('click', startSelectedChamber);
+    this.dom.btnLaunchSelected.addEventListener('click', startSelectedChamber);
+
+    this.dom.btnMenuLevels.addEventListener('click', () => this.showMenuView('levels'));
+    this.dom.btnMenuHowto.addEventListener('click', () => this.showMenuView('howto'));
+    this.dom.btnMenuSettings.addEventListener('click', () => this.showMenuView('settings'));
+    this.dom.btnMenuCredits.addEventListener('click', () => this.showMenuView('credits'));
+    this.dom.menuBackButtons.forEach((btn) => {
+      btn.addEventListener('click', () => this.showMenuView('home'));
+    });
+
+    this.dom.settingSfx.addEventListener('click', () => this.toggleAudio());
+    this.dom.settingFx.addEventListener('click', () => {
+      this.state.settings.fxHigh = !this.state.settings.fxHigh;
+      this.syncSettingsUi();
+    });
+    this.dom.settingShake.addEventListener('click', () => {
+      this.state.settings.screenShake = !this.state.settings.screenShake;
+      this.syncSettingsUi();
+    });
+    this.dom.settingSpeed.addEventListener('click', () => {
+      this.state.settings.speedMultiplier = this.state.settings.speedMultiplier === 1.0 ? 1.25 : 1.0;
+      this.syncSettingsUi();
     });
 
     this.dom.btnPause.addEventListener('click', () => {
@@ -1898,6 +2376,7 @@ const GameController = {
 
     const returnToMenu = () => {
       LevelManager.loadLevel(this.state, this.state.selectedLevelIndex, true);
+      this.showMenuView('home');
       GameStateManager.setState(this.state, GAME_STATES.MENU, this.dom);
     };
 
@@ -1918,9 +2397,27 @@ const GameController = {
     this.dom.btnAudio.addEventListener('click', () => this.toggleAudio());
   },
 
+  syncSettingsUi() {
+    const s = this.state.settings;
+    this.dom.audioIcon.textContent = AudioSystem.enabled ? 'SFX: ON' : 'SFX: OFF';
+
+    this.dom.settingSfx.textContent = AudioSystem.enabled ? 'ON' : 'OFF';
+    this.dom.settingSfx.classList.toggle('active', AudioSystem.enabled);
+
+    this.dom.settingFx.textContent = s.fxHigh ? 'HIGH' : 'BALANCED';
+    this.dom.settingFx.classList.toggle('active', s.fxHigh);
+
+    this.dom.settingShake.textContent = s.screenShake ? 'ON' : 'OFF';
+    this.dom.settingShake.classList.toggle('active', s.screenShake);
+
+    const isSwift = s.speedMultiplier > 1.0;
+    this.dom.settingSpeed.textContent = isSwift ? 'SWIFT' : 'STANDARD';
+    this.dom.settingSpeed.classList.toggle('active', true);
+  },
+
   toggleAudio() {
-    const enabled = AudioSystem.toggle();
-    this.dom.audioIcon.textContent = enabled ? 'SFX: ON' : 'SFX: OFF';
+    AudioSystem.toggle();
+    this.syncSettingsUi();
   },
 
   resizeCanvas() {
@@ -1928,14 +2425,19 @@ const GameController = {
     this.dom.canvas.width = CONFIG.CANVAS_WIDTH * dpr;
     this.dom.canvas.height = CONFIG.CANVAS_HEIGHT * dpr;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    MenuBackdropSystem.resize();
   },
 
   loop(timestamp) {
     const dt = Math.min(CONFIG.MAX_DT, Math.max(0, (timestamp - this.lastTimestamp) / 1000));
     this.lastTimestamp = timestamp;
 
-    UpdateSystem.updateGame(this.state, dt, this.dom);
-    RenderSystem.renderGame(this.ctx, this.state, this.dom);
+    if (this.state.phase === GAME_STATES.MENU) {
+      MenuBackdropSystem.updateAndRender(dt, this.state.settings.fxHigh);
+    } else {
+      UpdateSystem.updateGame(this.state, dt, this.dom);
+      RenderSystem.renderGame(this.ctx, this.state, this.dom);
+    }
 
     requestAnimationFrame((ts) => this.loop(ts));
   }
