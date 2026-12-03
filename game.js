@@ -1,0 +1,1946 @@
+/**
+ * Crystal Hollow - The Geode Trails
+ * Modular HTML5 Canvas 2D Game Architecture
+ *
+ * Subsystems:
+ *  1. CONFIG & LEVELS      - Arena geometry, palette, and multi-chamber definitions
+ *  2. AudioSystem          - Procedural Web Audio API crystal sound synthesis
+ *  3. GameStateManager     - Finite state machine & overlay synchronization
+ *  4. InputHandler         - Keyboard & touch directional input with buffering
+ *  5. LevelManager         - Grid initialization, chutes, crystal nodes, and shards
+ *  6. CollisionSystem      - Shard-wall bounces, trail-shard hits, and safe checks
+ *  7. UpdateSystem         - Wheel movement, BFS flood-fill capture, chutes, FX
+ *  8. RenderSystem         - Offscreen cave/territory caches + 60fps canvas draw
+ *  9. GameController       - Initialization, UI binding, resize, and main loop
+ */
+
+'use strict';
+
+/* ============================================================================
+ * 1. CONFIG & LEVELS
+ * ========================================================================== */
+
+const CONFIG = {
+  CANVAS_WIDTH: 1200,
+  CANVAS_HEIGHT: 720,
+  GRID_COLS: 56,
+  GRID_ROWS: 36,
+  CELL_SIZE: 16,
+  ARENA_X: (1200 - 56 * 16) / 2, // 152
+  ARENA_Y: (720 - 36 * 16) / 2,  // 72
+  ARENA_WIDTH: 56 * 16,          // 896
+  ARENA_HEIGHT: 36 * 16,         // 576
+  PLAYER_SPEED_CELLS: 15.5,      // Cells per second
+  INITIAL_LIVES: 3,
+  INVULNERABLE_TIME: 1.6,
+  MAX_DT: 0.05
+};
+
+const CELL_TYPE = {
+  UNCLAIMED: 0,
+  CAPTURED: 1,
+  TRAIL: 2
+};
+
+const GAME_STATES = {
+  MENU: 'MENU',
+  PLAYING: 'PLAYING',
+  PAUSED: 'PAUSED',
+  LEVEL_COMPLETE: 'LEVEL_COMPLETE',
+  GAME_OVER: 'GAME_OVER',
+  VICTORY: 'VICTORY'
+};
+
+const PALETTE = {
+  caveDeep: '#060914',
+  caveMid: '#0d1428',
+  caveVein: 'rgba(66, 224, 208, 0.14)',
+  unclaimedFill: '#0b1122',
+  unclaimedGrid: 'rgba(92, 130, 185, 0.10)',
+  capturedBase: '#0d5e72',
+  capturedFacetA: '#138298',
+  capturedFacetB: '#1bb3bd',
+  capturedEdge: '#6df9e4',
+  trailCore: '#d8fff8',
+  trailGlow: '#38f2d8',
+  wheelOuter: '#7cfbf0',
+  wheelInner: '#a78bfa',
+  aetherCyan: '#38f2d8',
+  surgeRose: '#ff3b8d',
+  surgeAmber: '#ff9642',
+  nodeGold: '#ffd166',
+  shardMagenta: '#ff4898',
+  shardViolet: '#9d5cff'
+};
+
+const LEVELS = [
+  {
+    id: 1,
+    name: 'Amethyst Threshold',
+    targetPercent: 72,
+    shardCount: 2,
+    shardSpeed: 135,
+    nodeCount: 4,
+    surgeRate: 2.2,
+    accentColor: '#9d5cff'
+  },
+  {
+    id: 2,
+    name: 'Resonance Chamber',
+    targetPercent: 75,
+    shardCount: 3,
+    shardSpeed: 158,
+    nodeCount: 5,
+    surgeRate: 2.8,
+    accentColor: '#38f2d8'
+  },
+  {
+    id: 3,
+    name: 'Twin Chute Core',
+    targetPercent: 78,
+    shardCount: 4,
+    shardSpeed: 175,
+    nodeCount: 6,
+    surgeRate: 3.4,
+    accentColor: '#ff5ea8'
+  },
+  {
+    id: 4,
+    name: 'Prism Abyss',
+    targetPercent: 80,
+    shardCount: 5,
+    shardSpeed: 192,
+    nodeCount: 7,
+    surgeRate: 4.0,
+    accentColor: '#ffd166'
+  }
+];
+
+/* ============================================================================
+ * 2. AUDIO SYSTEM (Procedural Web Audio Synthesizer)
+ * ========================================================================== */
+
+const AudioSystem = {
+  ctx: null,
+  enabled: true,
+
+  ensureContext() {
+    if (!this.enabled) return null;
+    if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  },
+
+  toggle() {
+    this.enabled = !this.enabled;
+    return this.enabled;
+  },
+
+  playTone(freq, duration, type = 'sine', volume = 0.08, slideTo = null) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (slideTo) {
+        osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
+      }
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration);
+    } catch (_) {
+      // Ignore audio errors when context is unavailable
+    }
+  },
+
+  playCapture(areaRatio) {
+    const base = 360 + Math.min(340, areaRatio * 900);
+    this.playTone(base, 0.18, 'triangle', 0.09, base * 1.35);
+    setTimeout(() => this.playTone(base * 1.5, 0.22, 'sine', 0.07), 55);
+  },
+
+  playNodeCollect() {
+    this.playTone(660, 0.14, 'sine', 0.09, 990);
+    setTimeout(() => this.playTone(990, 0.2, 'triangle', 0.07, 1320), 60);
+  },
+
+  playTrailStep() {
+    this.playTone(480, 0.04, 'sine', 0.02);
+  },
+
+  playDamage() {
+    this.playTone(210, 0.28, 'sawtooth', 0.09, 75);
+    setTimeout(() => this.playTone(145, 0.25, 'square', 0.05, 55), 50);
+  },
+
+  playLevelComplete() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      setTimeout(() => this.playTone(freq, 0.24, 'triangle', 0.08), i * 80);
+    });
+  }
+};
+
+/* ============================================================================
+ * 3. GAME STATE MANAGER
+ * ========================================================================== */
+
+function createGameState() {
+  return {
+    phase: GAME_STATES.MENU,
+    selectedLevelIndex: 0,
+    currentLevelIndex: 0,
+    score: 0,
+    lives: CONFIG.INITIAL_LIVES,
+    capturedCells: 0,
+    totalInteriorCells: (CONFIG.GRID_COLS - 2) * (CONFIG.GRID_ROWS - 2),
+    capturedPercent: 0,
+    bestPercentThisRun: 0,
+    grid: new Uint8Array(CONFIG.GRID_COLS * CONFIG.GRID_ROWS),
+    trailCells: [],
+    player: {
+      gx: Math.floor(CONFIG.GRID_COLS / 2),
+      gy: 0,
+      targetGx: Math.floor(CONFIG.GRID_COLS / 2),
+      targetGy: 0,
+      px: 0,
+      py: 0,
+      dir: { dx: 1, dy: 0 },
+      moving: false,
+      moveProgress: 0,
+      isTrailing: false,
+      safeAnchor: { gx: Math.floor(CONFIG.GRID_COLS / 2), gy: 0 },
+      wheelAngle: 0,
+      invulnTimer: 0
+    },
+    chutes: {
+      aether: { charge: 12, pulse: 0, flowTimer: 0 },
+      surge: { charge: 18, pulse: 0, flowTimer: 0 }
+    },
+    shards: [],
+    crystalNodes: [],
+    particles: [],
+    floatingTexts: [],
+    ambientMotes: [],
+    shakeTimer: 0,
+    shakeIntensity: 0,
+    elapsedTime: 0,
+    dirtyTerritory: true
+  };
+}
+
+const GameStateManager = {
+  setState(state, nextPhase, dom) {
+    state.phase = nextPhase;
+    this.syncOverlays(state, dom);
+  },
+
+  syncOverlays(state, dom) {
+    const overlays = {
+      [GAME_STATES.MENU]: dom.overlayMenu,
+      [GAME_STATES.PAUSED]: dom.overlayPause,
+      [GAME_STATES.LEVEL_COMPLETE]: dom.overlayLevelComplete,
+      [GAME_STATES.GAME_OVER]: dom.overlayGameOver,
+      [GAME_STATES.VICTORY]: dom.overlayGameOver
+    };
+
+    Object.values(overlays).forEach((el) => el.classList.remove('active'));
+    const activeOverlay = overlays[state.phase];
+    if (activeOverlay) {
+      activeOverlay.classList.add('active');
+    }
+
+    if (state.phase === GAME_STATES.PAUSED) {
+      const level = LEVELS[state.currentLevelIndex];
+      dom.pauseChamberName.textContent = `Chamber 0${level.id}: ${level.name}`;
+    } else if (state.phase === GAME_STATES.LEVEL_COMPLETE) {
+      dom.summaryCaptured.textContent = `${Math.floor(state.capturedPercent)}%`;
+      dom.summaryAether.textContent = `${Math.floor(state.chutes.aether.charge)}%`;
+      dom.summaryScore.textContent = state.score.toLocaleString();
+    } else if (state.phase === GAME_STATES.GAME_OVER || state.phase === GAME_STATES.VICTORY) {
+      const isVictory = state.phase === GAME_STATES.VICTORY;
+      dom.gameoverEyebrow.textContent = isVictory ? 'All Chambers Harmonized' : 'Resonance Shattered';
+      dom.gameoverHeading.textContent = isVictory ? 'Hollow Mastered' : 'Wheel Fractured';
+      dom.gameoverDesc.textContent = isVictory
+        ? 'You stabilized every geode chamber and outpaced the Surge Chute!'
+        : 'The crystal resonance overwhelmed your boundary wheel shields.';
+      dom.gameoverLevel.textContent = `0${LEVELS[state.currentLevelIndex].id}`;
+      dom.gameoverCaptured.textContent = `${Math.floor(state.bestPercentThisRun)}%`;
+      dom.gameoverScore.textContent = state.score.toLocaleString();
+      dom.btnRetry.textContent = isVictory ? 'Play Again' : 'Retry Chamber';
+    }
+  },
+
+  togglePause(state, dom) {
+    if (state.phase === GAME_STATES.PLAYING) {
+      this.setState(state, GAME_STATES.PAUSED, dom);
+    } else if (state.phase === GAME_STATES.PAUSED) {
+      this.setState(state, GAME_STATES.PLAYING, dom);
+    }
+  }
+};
+
+/* ============================================================================
+ * 4. INPUT HANDLER
+ * ========================================================================== */
+
+const DIRECTIONS = {
+  up: { dx: 0, dy: -1 },
+  down: { dx: 0, dy: 1 },
+  left: { dx: -1, dy: 0 },
+  right: { dx: 1, dy: 0 }
+};
+
+const KEY_TO_DIR = {
+  ArrowUp: 'up',
+  KeyW: 'up',
+  ArrowDown: 'down',
+  KeyS: 'down',
+  ArrowLeft: 'left',
+  KeyA: 'left',
+  ArrowRight: 'right',
+  KeyD: 'right'
+};
+
+const InputHandler = {
+  heldStack: [],
+  bufferedDir: null,
+  virtualDir: null,
+
+  init(onPauseToggle, onAudioToggle) {
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyP' || e.code === 'Escape') {
+        e.preventDefault();
+        onPauseToggle();
+        return;
+      }
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        onAudioToggle();
+        return;
+      }
+
+      const dirName = KEY_TO_DIR[e.code];
+      if (dirName) {
+        e.preventDefault();
+        this.handleDirectionPress(dirName);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const dirName = KEY_TO_DIR[e.code];
+      if (dirName) {
+        this.handleDirectionRelease(dirName);
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      this.reset();
+    });
+  },
+
+  bindTouchButtons(buttons) {
+    buttons.forEach((btn) => {
+      const dirName = btn.dataset.dir;
+      const start = (e) => {
+        e.preventDefault();
+        this.virtualDir = dirName;
+        this.bufferedDir = dirName;
+      };
+      const end = (e) => {
+        e.preventDefault();
+        if (this.virtualDir === dirName) {
+          this.virtualDir = null;
+        }
+      };
+
+      btn.addEventListener('pointerdown', start);
+      btn.addEventListener('pointerup', end);
+      btn.addEventListener('pointercancel', end);
+      btn.addEventListener('pointerleave', end);
+    });
+  },
+
+  handleDirectionPress(dirName) {
+    if (!this.heldStack.includes(dirName)) {
+      this.heldStack.push(dirName);
+    }
+    this.bufferedDir = dirName;
+  },
+
+  handleDirectionRelease(dirName) {
+    this.heldStack = this.heldStack.filter((d) => d !== dirName);
+  },
+
+  getDesiredDirection() {
+    if (this.virtualDir) {
+      return DIRECTIONS[this.virtualDir];
+    }
+    if (this.heldStack.length > 0) {
+      const latest = this.heldStack[this.heldStack.length - 1];
+      this.bufferedDir = null;
+      return DIRECTIONS[latest];
+    }
+    if (this.bufferedDir) {
+      const dir = DIRECTIONS[this.bufferedDir];
+      this.bufferedDir = null;
+      return dir;
+    }
+    return null;
+  },
+
+  reset() {
+    this.heldStack = [];
+    this.bufferedDir = null;
+    this.virtualDir = null;
+  }
+};
+
+/* ============================================================================
+ * 5. LEVEL MANAGER
+ * ========================================================================== */
+
+const LevelManager = {
+  gridIndex(gx, gy) {
+    return gy * CONFIG.GRID_COLS + gx;
+  },
+
+  gridToWorldCenter(gx, gy) {
+    return {
+      x: CONFIG.ARENA_X + gx * CONFIG.CELL_SIZE + CONFIG.CELL_SIZE * 0.5,
+      y: CONFIG.ARENA_Y + gy * CONFIG.CELL_SIZE + CONFIG.CELL_SIZE * 0.5
+    };
+  },
+
+  worldToGrid(x, y) {
+    const gx = Math.floor((x - CONFIG.ARENA_X) / CONFIG.CELL_SIZE);
+    const gy = Math.floor((y - CONFIG.ARENA_Y) / CONFIG.CELL_SIZE);
+    return {
+      gx: Math.max(0, Math.min(CONFIG.GRID_COLS - 1, gx)),
+      gy: Math.max(0, Math.min(CONFIG.GRID_ROWS - 1, gy))
+    };
+  },
+
+  loadLevel(state, levelIndex, resetScoreAndLives = false) {
+    state.currentLevelIndex = Math.max(0, Math.min(LEVELS.length - 1, levelIndex));
+    const level = LEVELS[state.currentLevelIndex];
+
+    if (resetScoreAndLives) {
+      state.score = 0;
+      state.lives = CONFIG.INITIAL_LIVES;
+      state.bestPercentThisRun = 0;
+    }
+
+    this.initGrid(state);
+    this.resetPlayer(state);
+    this.initChutes(state);
+    this.spawnCrystalNodes(state, level);
+    this.spawnShards(state, level);
+    this.initAmbientMotes(state);
+
+    state.particles = [];
+    state.floatingTexts = [];
+    state.shakeTimer = 0;
+    state.dirtyTerritory = true;
+    InputHandler.reset();
+  },
+
+  initGrid(state) {
+    state.grid.fill(CELL_TYPE.UNCLAIMED);
+    for (let y = 0; y < CONFIG.GRID_ROWS; y++) {
+      for (let x = 0; x < CONFIG.GRID_COLS; x++) {
+        if (x === 0 || x === CONFIG.GRID_COLS - 1 || y === 0 || y === CONFIG.GRID_ROWS - 1) {
+          state.grid[this.gridIndex(x, y)] = CELL_TYPE.CAPTURED;
+        }
+      }
+    }
+    state.trailCells = [];
+    state.capturedCells = 0;
+    state.capturedPercent = 0;
+  },
+
+  resetPlayer(state) {
+    const startX = Math.floor(CONFIG.GRID_COLS / 2);
+    const startY = 0;
+    const world = this.gridToWorldCenter(startX, startY);
+    Object.assign(state.player, {
+      gx: startX,
+      gy: startY,
+      targetGx: startX,
+      targetGy: startY,
+      px: world.x,
+      py: world.y,
+      dir: { dx: 1, dy: 0 },
+      moving: false,
+      moveProgress: 0,
+      isTrailing: false,
+      safeAnchor: { gx: startX, gy: startY },
+      invulnTimer: 0
+    });
+  },
+
+  initChutes(state) {
+    state.chutes.aether = {
+      name: 'Aether Chute',
+      x: 52,
+      y: CONFIG.CANVAS_HEIGHT / 2,
+      charge: 14,
+      pulse: 0,
+      flowTimer: 0
+    };
+    state.chutes.surge = {
+      name: 'Surge Chute',
+      x: CONFIG.CANVAS_WIDTH - 52,
+      y: CONFIG.CANVAS_HEIGHT / 2,
+      charge: 16,
+      pulse: 0,
+      flowTimer: 0
+    };
+  },
+
+  spawnCrystalNodes(state, level) {
+    state.crystalNodes = [];
+    const marginX = 7;
+    const marginY = 5;
+    for (let i = 0; i < level.nodeCount; i++) {
+      let gx = 0;
+      let gy = 0;
+      let attempts = 0;
+      do {
+        gx = marginX + Math.floor(Math.random() * (CONFIG.GRID_COLS - marginX * 2));
+        gy = marginY + Math.floor(Math.random() * (CONFIG.GRID_ROWS - marginY * 2));
+        attempts++;
+      } while (
+        attempts < 25 &&
+        state.crystalNodes.some((n) => Math.hypot(n.gx - gx, n.gy - gy) < 6)
+      );
+
+      const pos = this.gridToWorldCenter(gx, gy);
+      state.crystalNodes.push({
+        gx,
+        gy,
+        x: pos.x,
+        y: pos.y,
+        phase: Math.random() * Math.PI * 2,
+        captured: false
+      });
+    }
+  },
+
+  spawnShards(state, level) {
+    state.shards = [];
+    for (let i = 0; i < level.shardCount; i++) {
+      const pad = CONFIG.CELL_SIZE * 5;
+      const x = CONFIG.ARENA_X + pad + Math.random() * (CONFIG.ARENA_WIDTH - pad * 2);
+      const y = CONFIG.ARENA_Y + pad + Math.random() * (CONFIG.ARENA_HEIGHT - pad * 2);
+      const angle = Math.PI * 0.25 + (i * Math.PI) / 2 + (Math.random() - 0.5) * 0.4;
+      const speed = level.shardSpeed * (0.92 + Math.random() * 0.16);
+      state.shards.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        radius: 13,
+        angle: Math.random() * Math.PI * 2,
+        spinSpeed: (i % 2 === 0 ? 1 : -1) * (1.8 + Math.random() * 1.1),
+        pulseTimer: Math.random() * 2.2,
+        pulseInterval: 2.4,
+        pulseRadius: 0,
+        pulseAlpha: 0,
+        kind: i === level.shardCount - 1 && level.id >= 3 ? 'harmonic' : 'resonant'
+      });
+    }
+  },
+
+  initAmbientMotes(state) {
+    state.ambientMotes = [];
+    for (let i = 0; i < 42; i++) {
+      state.ambientMotes.push({
+        x: Math.random() * CONFIG.CANVAS_WIDTH,
+        y: Math.random() * CONFIG.CANVAS_HEIGHT,
+        r: 0.9 + Math.random() * 1.9,
+        vx: (Math.random() - 0.5) * 14,
+        vy: -6 - Math.random() * 12,
+        alpha: 0.2 + Math.random() * 0.5,
+        hue: Math.random() > 0.45 ? '#5ef7e2' : '#b78cff'
+      });
+    }
+  },
+
+  advanceLevel(state, dom) {
+    if (state.currentLevelIndex + 1 < LEVELS.length) {
+      this.loadLevel(state, state.currentLevelIndex + 1, false);
+      GameStateManager.setState(state, GAME_STATES.PLAYING, dom);
+    } else {
+      GameStateManager.setState(state, GAME_STATES.VICTORY, dom);
+    }
+  }
+};
+
+/* ============================================================================
+ * 6. COLLISION SYSTEM
+ * ========================================================================== */
+
+const CollisionSystem = {
+  circleIntersectsRect(cx, cy, r, rx, ry, rw, rh) {
+    const closestX = Math.max(rx, Math.min(cx, rx + rw));
+    const closestY = Math.max(ry, Math.min(cy, ry + rh));
+    const dx = cx - closestX;
+    const dy = cy - closestY;
+    return dx * dx + dy * dy < r * r;
+  },
+
+  checkShardAgainstCaptured(state, cx, cy, r) {
+    const minGx = Math.max(0, Math.floor((cx - r - CONFIG.ARENA_X) / CONFIG.CELL_SIZE));
+    const maxGx = Math.min(CONFIG.GRID_COLS - 1, Math.floor((cx + r - CONFIG.ARENA_X) / CONFIG.CELL_SIZE));
+    const minGy = Math.max(0, Math.floor((cy - r - CONFIG.ARENA_Y) / CONFIG.CELL_SIZE));
+    const maxGy = Math.min(CONFIG.GRID_ROWS - 1, Math.floor((cy + r - CONFIG.ARENA_Y) / CONFIG.CELL_SIZE));
+
+    for (let gy = minGy; gy <= maxGy; gy++) {
+      for (let gx = minGx; gx <= maxGx; gx++) {
+        if (state.grid[LevelManager.gridIndex(gx, gy)] === CELL_TYPE.CAPTURED) {
+          const rx = CONFIG.ARENA_X + gx * CONFIG.CELL_SIZE;
+          const ry = CONFIG.ARENA_Y + gy * CONFIG.CELL_SIZE;
+          if (this.circleIntersectsRect(cx, cy, r, rx, ry, CONFIG.CELL_SIZE, CONFIG.CELL_SIZE)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  },
+
+  resolveShardBounce(state, shard, dt) {
+    const stepX = shard.vx * dt;
+    const stepY = shard.vy * dt;
+
+    // Horizontal step
+    const nextX = shard.x + stepX;
+    if (this.checkShardAgainstCaptured(state, nextX, shard.y, shard.radius)) {
+      shard.vx = -shard.vx;
+      UpdateSystem.spawnSparkBurst(state, shard.x, shard.y, PALETTE.shardMagenta, 5);
+    } else {
+      shard.x = nextX;
+    }
+
+    // Vertical step
+    const nextY = shard.y + stepY;
+    if (this.checkShardAgainstCaptured(state, shard.x, nextY, shard.radius)) {
+      shard.vy = -shard.vy;
+      UpdateSystem.spawnSparkBurst(state, shard.x, shard.y, PALETTE.shardMagenta, 5);
+    } else {
+      shard.y = nextY;
+    }
+
+    // Clamp to interior arena bounds
+    const minBoundX = CONFIG.ARENA_X + CONFIG.CELL_SIZE + shard.radius;
+    const maxBoundX = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - CONFIG.CELL_SIZE - shard.radius;
+    const minBoundY = CONFIG.ARENA_Y + CONFIG.CELL_SIZE + shard.radius;
+    const maxBoundY = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT - CONFIG.CELL_SIZE - shard.radius;
+    shard.x = Math.max(minBoundX, Math.min(maxBoundX, shard.x));
+    shard.y = Math.max(minBoundY, Math.min(maxBoundY, shard.y));
+  },
+
+  ensureShardInUnclaimed(state, shard) {
+    const start = LevelManager.worldToGrid(shard.x, shard.y);
+    if (state.grid[LevelManager.gridIndex(start.gx, start.gy)] === CELL_TYPE.UNCLAIMED) {
+      return;
+    }
+
+    // BFS to nearest UNCLAIMED cell if territory capture squeezed the shard
+    const total = CONFIG.GRID_COLS * CONFIG.GRID_ROWS;
+    const visited = new Uint8Array(total);
+    const queue = [start.gx, start.gy];
+    visited[LevelManager.gridIndex(start.gx, start.gy)] = 1;
+    let head = 0;
+
+    while (head < queue.length) {
+      const gx = queue[head++];
+      const gy = queue[head++];
+      const idx = LevelManager.gridIndex(gx, gy);
+      if (state.grid[idx] === CELL_TYPE.UNCLAIMED) {
+        const pos = LevelManager.gridToWorldCenter(gx, gy);
+        shard.x = pos.x;
+        shard.y = pos.y;
+        return;
+      }
+      const neighbors = [
+        [gx + 1, gy],
+        [gx - 1, gy],
+        [gx, gy + 1],
+        [gx, gy - 1]
+      ];
+      for (let i = 0; i < neighbors.length; i++) {
+        const nx = neighbors[i][0];
+        const ny = neighbors[i][1];
+        if (nx > 0 && nx < CONFIG.GRID_COLS - 1 && ny > 0 && ny < CONFIG.GRID_ROWS - 1) {
+          const nIdx = LevelManager.gridIndex(nx, ny);
+          if (!visited[nIdx]) {
+            visited[nIdx] = 1;
+            queue.push(nx, ny);
+          }
+        }
+      }
+    }
+  },
+
+  checkHazardCollisions(state) {
+    const player = state.player;
+    if (player.invulnTimer > 0 || !player.isTrailing) {
+      return false;
+    }
+
+    for (let i = 0; i < state.shards.length; i++) {
+      const shard = state.shards[i];
+      const hitRadius = shard.radius * 0.86;
+
+      // 1. Direct collision with the exposed boundary wheel
+      const distPlayer = Math.hypot(shard.x - player.px, shard.y - player.py);
+      if (distPlayer < hitRadius + 10) {
+        return true;
+      }
+
+      // 2. Collision with any active trail cell
+      for (let t = 0; t < state.trailCells.length; t++) {
+        const cell = state.trailCells[t];
+        const rx = CONFIG.ARENA_X + cell.gx * CONFIG.CELL_SIZE;
+        const ry = CONFIG.ARENA_Y + cell.gy * CONFIG.CELL_SIZE;
+        if (this.circleIntersectsRect(shard.x, shard.y, hitRadius, rx, ry, CONFIG.CELL_SIZE, CONFIG.CELL_SIZE)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+};
+
+/* ============================================================================
+ * 7. UPDATE SYSTEM
+ * ========================================================================== */
+
+const UpdateSystem = {
+  updateGame(state, dt, dom) {
+    state.elapsedTime += dt;
+    this.updateAmbientMotes(state, dt);
+    this.updateParticles(state, dt);
+    this.updateFloatingTexts(state, dt);
+
+    if (state.shakeTimer > 0) {
+      state.shakeTimer = Math.max(0, state.shakeTimer - dt);
+    }
+
+    if (state.phase !== GAME_STATES.PLAYING) {
+      return;
+    }
+
+    if (state.player.invulnTimer > 0) {
+      state.player.invulnTimer = Math.max(0, state.player.invulnTimer - dt);
+    }
+
+    this.updatePlayerWheel(state, dt, dom);
+    this.updateShards(state, dt);
+    this.updateChutes(state, dt, dom);
+
+    if (CollisionSystem.checkHazardCollisions(state)) {
+      this.handlePlayerHit(state, dom, 'Trail Shattered!');
+    }
+  },
+
+  canStepTo(state, gx, gy) {
+    if (gx < 0 || gx >= CONFIG.GRID_COLS || gy < 0 || gy >= CONFIG.GRID_ROWS) {
+      return false;
+    }
+    return state.grid[LevelManager.gridIndex(gx, gy)] !== CELL_TYPE.TRAIL;
+  },
+
+  updatePlayerWheel(state, dt, dom) {
+    const player = state.player;
+    player.wheelAngle += dt * (player.isTrailing ? 7.5 : 3.2);
+
+    if (!player.moving) {
+      const desired = InputHandler.getDesiredDirection();
+      if (desired) {
+        const nx = player.gx + desired.dx;
+        const ny = player.gy + desired.dy;
+        if (this.canStepTo(state, nx, ny)) {
+          this.beginStep(state, desired);
+        }
+      }
+      return;
+    }
+
+    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * dt;
+
+    while (player.moveProgress >= 1) {
+      const prevGx = player.gx;
+      const prevGy = player.gy;
+      player.gx = player.targetGx;
+      player.gy = player.targetGy;
+      player.moveProgress -= 1;
+
+      const arrivedIdx = LevelManager.gridIndex(player.gx, player.gy);
+      const arrivedType = state.grid[arrivedIdx];
+
+      if (arrivedType === CELL_TYPE.UNCLAIMED) {
+        if (!player.isTrailing) {
+          player.isTrailing = true;
+          player.safeAnchor = { gx: prevGx, gy: prevGy };
+        }
+        state.grid[arrivedIdx] = CELL_TYPE.TRAIL;
+        state.trailCells.push({ gx: player.gx, gy: player.gy });
+        AudioSystem.playTrailStep();
+      } else if (arrivedType === CELL_TYPE.CAPTURED && player.isTrailing) {
+        player.isTrailing = false;
+        this.completeTrailCapture(state, dom);
+        if (state.phase !== GAME_STATES.PLAYING) {
+          player.moving = false;
+          player.moveProgress = 0;
+          break;
+        }
+      }
+
+      // Decide next cell
+      const desired = InputHandler.getDesiredDirection();
+      let nextDir = null;
+
+      if (desired && this.canStepTo(state, player.gx + desired.dx, player.gy + desired.dy)) {
+        nextDir = desired;
+      } else if (
+        player.isTrailing &&
+        this.canStepTo(state, player.gx + player.dir.dx, player.gy + player.dir.dy)
+      ) {
+        // Keep moving forward automatically while carving a trail if no turn key is held
+        nextDir = player.dir;
+      } else if (desired === null && arrivedType === CELL_TYPE.CAPTURED) {
+        player.moving = false;
+        player.moveProgress = 0;
+        break;
+      } else if (desired && this.canStepTo(state, player.gx + player.dir.dx, player.gy + player.dir.dy)) {
+        nextDir = player.dir;
+      } else {
+        player.moving = false;
+        player.moveProgress = 0;
+        break;
+      }
+
+      this.beginStep(state, nextDir, player.moveProgress);
+    }
+
+    const from = LevelManager.gridToWorldCenter(player.gx, player.gy);
+    if (player.moving) {
+      const to = LevelManager.gridToWorldCenter(player.targetGx, player.targetGy);
+      player.px = from.x + (to.x - from.x) * player.moveProgress;
+      player.py = from.y + (to.y - from.y) * player.moveProgress;
+    } else {
+      player.px = from.x;
+      player.py = from.y;
+    }
+  },
+
+  beginStep(state, dir, carryProgress = 0) {
+    const player = state.player;
+    player.dir = { dx: dir.dx, dy: dir.dy };
+    player.targetGx = player.gx + dir.dx;
+    player.targetGy = player.gy + dir.dy;
+    player.moving = true;
+    player.moveProgress = carryProgress;
+  },
+
+  completeTrailCapture(state, dom) {
+    // 1. Convert active trail cells into captured territory
+    let newlyCaptured = 0;
+    for (let i = 0; i < state.trailCells.length; i++) {
+      const c = state.trailCells[i];
+      const idx = LevelManager.gridIndex(c.gx, c.gy);
+      if (state.grid[idx] !== CELL_TYPE.CAPTURED) {
+        state.grid[idx] = CELL_TYPE.CAPTURED;
+        newlyCaptured++;
+      }
+    }
+    state.trailCells = [];
+
+    // 2. Flood-fill from every active shard to mark unreachable UNCLAIMED pockets
+    const total = CONFIG.GRID_COLS * CONFIG.GRID_ROWS;
+    const reachable = new Uint8Array(total);
+    const queue = [];
+
+    for (let s = 0; s < state.shards.length; s++) {
+      const seed = this.findUnclaimedSeedForShard(state, state.shards[s]);
+      if (seed) {
+        const sIdx = LevelManager.gridIndex(seed.gx, seed.gy);
+        if (!reachable[sIdx]) {
+          reachable[sIdx] = 1;
+          queue.push(seed.gx, seed.gy);
+        }
+      }
+    }
+
+    let head = 0;
+    while (head < queue.length) {
+      const gx = queue[head++];
+      const gy = queue[head++];
+
+      const neighbors = [
+        [gx + 1, gy],
+        [gx - 1, gy],
+        [gx, gy + 1],
+        [gx, gy - 1]
+      ];
+      for (let i = 0; i < neighbors.length; i++) {
+        const nx = neighbors[i][0];
+        const ny = neighbors[i][1];
+        if (nx > 0 && nx < CONFIG.GRID_COLS - 1 && ny > 0 && ny < CONFIG.GRID_ROWS - 1) {
+          const nIdx = LevelManager.gridIndex(nx, ny);
+          if (!reachable[nIdx] && state.grid[nIdx] === CELL_TYPE.UNCLAIMED) {
+            reachable[nIdx] = 1;
+            queue.push(nx, ny);
+          }
+        }
+      }
+    }
+
+    // 3. Fill all enclosed UNCLAIMED regions
+    let enclosedCentroidX = 0;
+    let enclosedCentroidY = 0;
+    let enclosedOnly = 0;
+    let rightSideCount = 0;
+
+    for (let y = 1; y < CONFIG.GRID_ROWS - 1; y++) {
+      for (let x = 1; x < CONFIG.GRID_COLS - 1; x++) {
+        const idx = LevelManager.gridIndex(x, y);
+        if (state.grid[idx] === CELL_TYPE.UNCLAIMED && !reachable[idx]) {
+          state.grid[idx] = CELL_TYPE.CAPTURED;
+          newlyCaptured++;
+          enclosedOnly++;
+          enclosedCentroidX += x;
+          enclosedCentroidY += y;
+          if (x >= CONFIG.GRID_COLS / 2) {
+            rightSideCount++;
+          }
+        }
+      }
+    }
+
+    // Recalculate total captured interior cells
+    let interiorCaptured = 0;
+    for (let y = 1; y < CONFIG.GRID_ROWS - 1; y++) {
+      for (let x = 1; x < CONFIG.GRID_COLS - 1; x++) {
+        if (state.grid[LevelManager.gridIndex(x, y)] === CELL_TYPE.CAPTURED) {
+          interiorCaptured++;
+        }
+      }
+    }
+    state.capturedCells = interiorCaptured;
+    state.capturedPercent = (interiorCaptured / state.totalInteriorCells) * 100;
+    state.bestPercentThisRun = Math.max(state.bestPercentThisRun, state.capturedPercent);
+    state.dirtyTerritory = true;
+
+    // Ensure shards weren't squeezed inside newly captured cells
+    for (let s = 0; s < state.shards.length; s++) {
+      CollisionSystem.ensureShardInUnclaimed(state, state.shards[s]);
+    }
+
+    // 4. Score, Crystal Node enclosure, and Chute energy channeling
+    const areaRatio = newlyCaptured / state.totalInteriorCells;
+    const comboMult = areaRatio > 0.14 ? 2.0 : areaRatio > 0.06 ? 1.4 : 1.0;
+    let gainedScore = Math.round(newlyCaptured * 18 * comboMult);
+
+    const aetherBoost = Math.min(34, 4 + areaRatio * 135);
+    state.chutes.aether.charge = Math.min(100, state.chutes.aether.charge + aetherBoost);
+    state.chutes.aether.pulse = 1.0;
+
+    // Capturing on the right flank or large areas siphons pressure from the competing Surge Chute
+    const surgeDrain = 3.5 + (rightSideCount / state.totalInteriorCells) * 65 + areaRatio * 24;
+    state.chutes.surge.charge = Math.max(0, state.chutes.surge.charge - surgeDrain);
+
+    // Check captured crystal nodes
+    let nodesCapturedNow = 0;
+    for (let i = 0; i < state.crystalNodes.length; i++) {
+      const node = state.crystalNodes[i];
+      if (!node.captured && state.grid[LevelManager.gridIndex(node.gx, node.gy)] === CELL_TYPE.CAPTURED) {
+        node.captured = true;
+        nodesCapturedNow++;
+        gainedScore += 450;
+        state.chutes.aether.charge = Math.min(100, state.chutes.aether.charge + 14);
+        state.chutes.surge.charge = Math.max(0, state.chutes.surge.charge - 10);
+        this.spawnSparkBurst(state, node.x, node.y, PALETTE.nodeGold, 18);
+        this.spawnChuteStream(state, node.x, node.y, state.chutes.aether, PALETTE.aetherCyan);
+        this.spawnFloatingText(state, node.x, node.y - 10, '+450 NODE!', PALETTE.nodeGold);
+      }
+    }
+
+    state.score += gainedScore;
+
+    // Visual celebration
+    const fxPos = enclosedOnly > 0
+      ? LevelManager.gridToWorldCenter(
+          Math.round(enclosedCentroidX / enclosedOnly),
+          Math.round(enclosedCentroidY / enclosedOnly)
+        )
+      : { x: state.player.px, y: state.player.py };
+
+    this.spawnSparkBurst(state, fxPos.x, fxPos.y, PALETTE.aetherCyan, Math.min(28, 8 + enclosedOnly));
+    this.spawnChuteStream(state, fxPos.x, fxPos.y, state.chutes.aether, PALETTE.aetherCyan);
+    this.spawnFloatingText(
+      state,
+      fxPos.x,
+      fxPos.y,
+      comboMult > 1 ? `+${gainedScore} SURGE!` : `+${gainedScore}`,
+      PALETTE.aetherCyan
+    );
+
+    if (nodesCapturedNow > 0) {
+      AudioSystem.playNodeCollect();
+    } else {
+      AudioSystem.playCapture(areaRatio);
+    }
+
+    // 5. Check Level Completion
+    const target = LEVELS[state.currentLevelIndex].targetPercent;
+    if (state.capturedPercent >= target) {
+      const chuteBonus = Math.round(Math.max(0, state.chutes.aether.charge - state.chutes.surge.charge) * 20);
+      state.score += 600 + chuteBonus;
+      AudioSystem.playLevelComplete();
+      GameStateManager.setState(state, GAME_STATES.LEVEL_COMPLETE, dom);
+    }
+  },
+
+  findUnclaimedSeedForShard(state, shard) {
+    const center = LevelManager.worldToGrid(shard.x, shard.y);
+    if (state.grid[LevelManager.gridIndex(center.gx, center.gy)] === CELL_TYPE.UNCLAIMED) {
+      return center;
+    }
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = center.gx + dx;
+        const ny = center.gy + dy;
+        if (nx > 0 && nx < CONFIG.GRID_COLS - 1 && ny > 0 && ny < CONFIG.GRID_ROWS - 1) {
+          if (state.grid[LevelManager.gridIndex(nx, ny)] === CELL_TYPE.UNCLAIMED) {
+            return { gx: nx, gy: ny };
+          }
+        }
+      }
+    }
+    return null;
+  },
+
+  updateShards(state, dt) {
+    for (let i = 0; i < state.shards.length; i++) {
+      const shard = state.shards[i];
+      shard.angle += shard.spinSpeed * dt;
+      CollisionSystem.resolveShardBounce(state, shard, dt);
+
+      // Periodic resonance wave telegraph
+      shard.pulseTimer += dt;
+      if (shard.pulseTimer >= shard.pulseInterval) {
+        shard.pulseTimer = 0;
+        shard.pulseRadius = shard.radius;
+        shard.pulseAlpha = 0.75;
+      }
+      if (shard.pulseAlpha > 0) {
+        shard.pulseRadius += 46 * dt;
+        shard.pulseAlpha = Math.max(0, shard.pulseAlpha - 0.85 * dt);
+      }
+    }
+  },
+
+  updateChutes(state, dt, dom) {
+    const level = LEVELS[state.currentLevelIndex];
+    const unclaimedRatio = 1 - state.capturedPercent / 100;
+
+    // Competing Surge Chute draws energy from remaining unclaimed cavern space
+    const surgeGain = level.surgeRate * (0.45 + unclaimedRatio * 0.85) * dt;
+    state.chutes.surge.charge = Math.min(100, state.chutes.surge.charge + surgeGain);
+
+    // Smoothly decay visual pulses
+    state.chutes.aether.pulse = Math.max(0, state.chutes.aether.pulse - dt * 1.8);
+    state.chutes.surge.pulse = Math.max(0, state.chutes.surge.pulse - dt * 1.8);
+
+    // Ambient energy particles drawn into competing Surge Chute
+    state.chutes.surge.flowTimer += dt;
+    if (state.chutes.surge.flowTimer > 0.28) {
+      state.chutes.surge.flowTimer = 0;
+      const sy = CONFIG.ARENA_Y + 60 + Math.random() * (CONFIG.ARENA_HEIGHT - 120);
+      this.spawnChuteStream(
+        state,
+        CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - 40,
+        sy,
+        state.chutes.surge,
+        PALETTE.surgeRose,
+        3
+      );
+    }
+
+    // If Surge Chute reaches 100%, trigger a Cavern Surge overload hit
+    if (state.chutes.surge.charge >= 100) {
+      state.chutes.surge.charge = 46;
+      state.chutes.surge.pulse = 1.0;
+      this.handlePlayerHit(state, dom, 'Surge Chute Overload!');
+    }
+  },
+
+  handlePlayerHit(state, dom, reasonText) {
+    const player = state.player;
+    AudioSystem.playDamage();
+    state.shakeTimer = 0.35;
+    state.shakeIntensity = 7;
+
+    this.spawnSparkBurst(state, player.px, player.py, PALETTE.surgeRose, 24);
+    this.spawnFloatingText(state, player.px, player.py - 14, reasonText, PALETTE.surgeRose);
+
+    // Clear broken trail
+    for (let i = 0; i < state.trailCells.length; i++) {
+      const c = state.trailCells[i];
+      state.grid[LevelManager.gridIndex(c.gx, c.gy)] = CELL_TYPE.UNCLAIMED;
+    }
+    state.trailCells = [];
+
+    // Return wheel to last safe captured anchor
+    player.gx = player.safeAnchor.gx;
+    player.gy = player.safeAnchor.gy;
+    player.targetGx = player.gx;
+    player.targetGy = player.gy;
+    player.moving = false;
+    player.moveProgress = 0;
+    player.isTrailing = false;
+    player.invulnTimer = CONFIG.INVULNERABLE_TIME;
+    const anchorPos = LevelManager.gridToWorldCenter(player.gx, player.gy);
+    player.px = anchorPos.x;
+    player.py = anchorPos.y;
+    InputHandler.reset();
+
+    state.lives -= 1;
+    if (state.lives <= 0) {
+      state.lives = 0;
+      GameStateManager.setState(state, GAME_STATES.GAME_OVER, dom);
+    }
+  },
+
+  spawnSparkBurst(state, x, y, color, count = 12) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 45 + Math.random() * 140;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.35 + Math.random() * 0.4,
+        maxLife: 0.75,
+        size: 1.8 + Math.random() * 2.6,
+        color
+      });
+    }
+  },
+
+  spawnChuteStream(state, fromX, fromY, chute, color, count = 7) {
+    for (let i = 0; i < count; i++) {
+      const jitterY = (Math.random() - 0.5) * 28;
+      const dx = chute.x - fromX;
+      const dy = chute.y + jitterY - fromY;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const speed = 260 + Math.random() * 130;
+      const travelTime = Math.min(0.85, dist / speed);
+      state.particles.push({
+        x: fromX + (Math.random() - 0.5) * 14,
+        y: fromY + (Math.random() - 0.5) * 14,
+        vx: (dx / dist) * speed,
+        vy: (dy / dist) * speed,
+        life: travelTime,
+        maxLife: travelTime,
+        size: 2.2 + Math.random() * 1.8,
+        color
+      });
+    }
+  },
+
+  spawnFloatingText(state, x, y, text, color) {
+    state.floatingTexts.push({
+      x,
+      y,
+      text,
+      color,
+      life: 1.05,
+      maxLife: 1.05
+    });
+  },
+
+  updateParticles(state, dt) {
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.97;
+      p.vy *= 0.97;
+      p.life -= dt;
+      if (p.life <= 0) {
+        state.particles.splice(i, 1);
+      }
+    }
+  },
+
+  updateFloatingTexts(state, dt) {
+    for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = state.floatingTexts[i];
+      ft.y -= 28 * dt;
+      ft.life -= dt;
+      if (ft.life <= 0) {
+        state.floatingTexts.splice(i, 1);
+      }
+    }
+  },
+
+  updateAmbientMotes(state, dt) {
+    for (let i = 0; i < state.ambientMotes.length; i++) {
+      const m = state.ambientMotes[i];
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if (m.y < -8) m.y = CONFIG.CANVAS_HEIGHT + 8;
+      if (m.x < -8) m.x = CONFIG.CANVAS_WIDTH + 8;
+      if (m.x > CONFIG.CANVAS_WIDTH + 8) m.x = -8;
+    }
+  }
+};
+
+/* ============================================================================
+ * 8. RENDER SYSTEM
+ * ========================================================================== */
+
+const RenderSystem = {
+  caveCache: null,
+  territoryCache: null,
+
+  initCaches() {
+    this.caveCache = document.createElement('canvas');
+    this.caveCache.width = CONFIG.CANVAS_WIDTH;
+    this.caveCache.height = CONFIG.CANVAS_HEIGHT;
+    this.buildCaveBackdropCache();
+
+    this.territoryCache = document.createElement('canvas');
+    this.territoryCache.width = CONFIG.ARENA_WIDTH;
+    this.territoryCache.height = CONFIG.ARENA_HEIGHT;
+  },
+
+  buildCaveBackdropCache() {
+    const ctx = this.caveCache.getContext('2d');
+    const w = CONFIG.CANVAS_WIDTH;
+    const h = CONFIG.CANVAS_HEIGHT;
+
+    // Deep obsidian cavern gradient
+    const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.5, 80, w * 0.5, h * 0.5, w * 0.72);
+    bgGrad.addColorStop(0, '#101833');
+    bgGrad.addColorStop(0.55, '#090e1f');
+    bgGrad.addColorStop(1, '#04060d');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle mineral strata veins radiating from the cave walls
+    ctx.strokeStyle = PALETTE.caveVein;
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 18; i++) {
+      const startY = (i / 17) * h;
+      ctx.beginPath();
+      ctx.moveTo(0, startY);
+      ctx.bezierCurveTo(w * 0.25, startY - 35, w * 0.75, startY + 35, w, startY);
+      ctx.stroke();
+    }
+
+    // Geode crystalline spires along the outer perimeter
+    const crystalClusters = [
+      { x: 40, y: 55, angle: 0.5, scale: 1.2, hue: '#7c4dff' },
+      { x: 112, y: 26, angle: 1.2, scale: 0.9, hue: '#38f2d8' },
+      { x: w - 45, y: 60, angle: -0.6, scale: 1.25, hue: '#ff4fa3' },
+      { x: w - 120, y: 28, angle: -1.1, scale: 0.85, hue: '#9d5cff' },
+      { x: 44, y: h - 55, angle: 2.5, scale: 1.25, hue: '#38f2d8' },
+      { x: 120, y: h - 28, angle: 2.0, scale: 0.9, hue: '#7c4dff' },
+      { x: w - 48, y: h - 58, angle: -2.4, scale: 1.3, hue: '#ff9642' },
+      { x: w - 125, y: h - 28, angle: -2.0, scale: 0.9, hue: '#ff4fa3' },
+      { x: w * 0.34, y: 24, angle: Math.PI, scale: 0.75, hue: '#38f2d8' },
+      { x: w * 0.66, y: 24, angle: Math.PI, scale: 0.75, hue: '#9d5cff' },
+      { x: w * 0.34, y: h - 24, angle: 0, scale: 0.75, hue: '#9d5cff' },
+      { x: w * 0.66, y: h - 24, angle: 0, scale: 0.75, hue: '#38f2d8' }
+    ];
+
+    crystalClusters.forEach((c) => {
+      this.drawCrystalCluster(ctx, c.x, c.y, c.angle, c.scale, c.hue);
+    });
+
+    // Outer rocky geode frame around the arena
+    ctx.save();
+    ctx.strokeStyle = 'rgba(109, 249, 228, 0.34)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(CONFIG.ARENA_X - 4, CONFIG.ARENA_Y - 4, CONFIG.ARENA_WIDTH + 8, CONFIG.ARENA_HEIGHT + 8);
+    ctx.restore();
+  },
+
+  drawCrystalCluster(ctx, x, y, angle, scale, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(scale, scale);
+
+    const shards = [
+      { ox: -10, oy: 4, w: 12, h: 36, rot: -0.28 },
+      { ox: 10, oy: 4, w: 12, h: 34, rot: 0.3 },
+      { ox: 0, oy: 0, w: 16, h: 48, rot: 0 }
+    ];
+
+    shards.forEach((s) => {
+      ctx.save();
+      ctx.translate(s.ox, s.oy);
+      ctx.rotate(s.rot);
+      const grad = ctx.createLinearGradient(0, -s.h, 0, 8);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.35, color);
+      grad.addColorStop(1, 'rgba(12, 18, 40, 0.9)');
+      ctx.fillStyle = grad;
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.moveTo(0, -s.h);
+      ctx.lineTo(s.w * 0.55, -s.h * 0.25);
+      ctx.lineTo(s.w * 0.4, 8);
+      ctx.lineTo(-s.w * 0.4, 8);
+      ctx.lineTo(-s.w * 0.55, -s.h * 0.25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    });
+    ctx.restore();
+  },
+
+  rebuildTerritoryCache(state) {
+    const ctx = this.territoryCache.getContext('2d');
+    const cs = CONFIG.CELL_SIZE;
+    ctx.clearRect(0, 0, CONFIG.ARENA_WIDTH, CONFIG.ARENA_HEIGHT);
+
+    // 1. Unclaimed cavern grid floor
+    ctx.fillStyle = PALETTE.unclaimedFill;
+    ctx.fillRect(0, 0, CONFIG.ARENA_WIDTH, CONFIG.ARENA_HEIGHT);
+
+    ctx.strokeStyle = PALETTE.unclaimedGrid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= CONFIG.GRID_COLS; x++) {
+      ctx.moveTo(x * cs + 0.5, 0);
+      ctx.lineTo(x * cs + 0.5, CONFIG.ARENA_HEIGHT);
+    }
+    for (let y = 0; y <= CONFIG.GRID_ROWS; y++) {
+      ctx.moveTo(0, y * cs + 0.5);
+      ctx.lineTo(CONFIG.ARENA_WIDTH, y * cs + 0.5);
+    }
+    ctx.stroke();
+
+    // 2. Captured faceted crystal territory
+    for (let y = 0; y < CONFIG.GRID_ROWS; y++) {
+      for (let x = 0; x < CONFIG.GRID_COLS; x++) {
+        if (state.grid[LevelManager.gridIndex(x, y)] === CELL_TYPE.CAPTURED) {
+          const px = x * cs;
+          const py = y * cs;
+          const isBorder = x === 0 || x === CONFIG.GRID_COLS - 1 || y === 0 || y === CONFIG.GRID_ROWS - 1;
+
+          ctx.fillStyle = isBorder
+            ? '#124b63'
+            : (x + y) % 2 === 0
+              ? PALETTE.capturedFacetA
+              : PALETTE.capturedFacetB;
+          ctx.fillRect(px, py, cs, cs);
+
+          // Inner crystal facet highlight triangle
+          ctx.fillStyle = isBorder ? 'rgba(109, 249, 228, 0.14)' : 'rgba(202, 255, 247, 0.16)';
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + cs, py);
+          ctx.lineTo(px, py + cs);
+          ctx.closePath();
+          ctx.fill();
+
+          // Luminous inner edge where captured meets unclaimed
+          ctx.fillStyle = PALETTE.capturedEdge;
+          if (y > 0 && state.grid[LevelManager.gridIndex(x, y - 1)] !== CELL_TYPE.CAPTURED) {
+            ctx.fillRect(px, py, cs, 2);
+          }
+          if (y < CONFIG.GRID_ROWS - 1 && state.grid[LevelManager.gridIndex(x, y + 1)] !== CELL_TYPE.CAPTURED) {
+            ctx.fillRect(px, py + cs - 2, cs, 2);
+          }
+          if (x > 0 && state.grid[LevelManager.gridIndex(x - 1, y)] !== CELL_TYPE.CAPTURED) {
+            ctx.fillRect(px, py, 2, cs);
+          }
+          if (x < CONFIG.GRID_COLS - 1 && state.grid[LevelManager.gridIndex(x + 1, y)] !== CELL_TYPE.CAPTURED) {
+            ctx.fillRect(px + cs - 2, py, 2, cs);
+          }
+        }
+      }
+    }
+
+    state.dirtyTerritory = false;
+  },
+
+  renderGame(ctx, state, dom) {
+    if (!this.caveCache) {
+      this.initCaches();
+    }
+    if (state.dirtyTerritory) {
+      this.rebuildTerritoryCache(state);
+    }
+
+    ctx.save();
+
+    // Micro screen shake on impact
+    if (state.shakeTimer > 0) {
+      const mag = (state.shakeTimer / 0.35) * state.shakeIntensity;
+      ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
+    }
+
+    // 1. Geode Cave Backdrop
+    ctx.drawImage(this.caveCache, 0, 0);
+
+    // 2. Ambient floating bioluminescent motes
+    this.renderAmbientMotes(ctx, state);
+
+    // 3. Territory Arena & Active Geode Trail
+    ctx.drawImage(this.territoryCache, CONFIG.ARENA_X, CONFIG.ARENA_Y);
+    this.renderActiveTrail(ctx, state);
+
+    // 4. Two Competing Energy Output Chutes
+    this.renderCompetingChutes(ctx, state);
+
+    // 5. Capturable Geode Crystal Nodes
+    this.renderCrystalNodes(ctx, state);
+
+    // 6. Resonant Crystal Shard Hazards
+    this.renderResonantShards(ctx, state);
+
+    // 7. Player Glowing Boundary Wheel
+    this.renderBoundaryWheel(ctx, state);
+
+    // 8. Particles & Floating Combat/Score Popups
+    this.renderParticlesAndPopups(ctx, state);
+
+    ctx.restore();
+
+    // 9. Synchronize DOM HUD
+    this.updateHud(state, dom);
+  },
+
+  renderAmbientMotes(ctx, state) {
+    for (let i = 0; i < state.ambientMotes.length; i++) {
+      const m = state.ambientMotes[i];
+      ctx.globalAlpha = m.alpha;
+      ctx.fillStyle = m.hue;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  },
+
+  renderActiveTrail(ctx, state) {
+    if (state.trailCells.length === 0) return;
+
+    ctx.save();
+    ctx.shadowColor = PALETTE.trailGlow;
+    ctx.shadowBlur = 12;
+
+    const cs = CONFIG.CELL_SIZE;
+    for (let i = 0; i < state.trailCells.length; i++) {
+      const c = state.trailCells[i];
+      const rx = CONFIG.ARENA_X + c.gx * cs;
+      const ry = CONFIG.ARENA_Y + c.gy * cs;
+      ctx.fillStyle = 'rgba(56, 242, 216, 0.38)';
+      ctx.fillRect(rx + 1, ry + 1, cs - 2, cs - 2);
+      ctx.fillStyle = PALETTE.trailCore;
+      ctx.fillRect(rx + 4, ry + 4, cs - 8, cs - 8);
+    }
+    ctx.restore();
+  },
+
+  renderCompetingChutes(ctx, state) {
+    this.drawChuteUnit(ctx, state, state.chutes.aether, {
+      side: 'left',
+      label: 'AETHER OUT',
+      primary: PALETTE.aetherCyan,
+      secondary: '#0088aa'
+    });
+
+    this.drawChuteUnit(ctx, state, state.chutes.surge, {
+      side: 'right',
+      label: 'SURGE OUT',
+      primary: PALETTE.surgeRose,
+      secondary: PALETTE.surgeAmber
+    });
+  },
+
+  drawChuteUnit(ctx, state, chute, style) {
+    const isLeft = style.side === 'left';
+    const x = chute.x;
+    const y = chute.y;
+    const dir = isLeft ? 1 : -1;
+    const fillRatio = Math.max(0, Math.min(1, chute.charge / 100));
+
+    ctx.save();
+
+    // Conduit pipe connecting to the arena wall
+    const pipeStartX = isLeft ? x + 28 : CONFIG.ARENA_X + CONFIG.ARENA_WIDTH;
+    const pipeWidth = isLeft ? CONFIG.ARENA_X - (x + 28) : x - 28 - (CONFIG.ARENA_X + CONFIG.ARENA_WIDTH);
+
+    const pipeGrad = ctx.createLinearGradient(pipeStartX, y - 24, pipeStartX, y + 24);
+    pipeGrad.addColorStop(0, '#131d3a');
+    pipeGrad.addColorStop(0.5, '#253969');
+    pipeGrad.addColorStop(1, '#131d3a');
+    ctx.fillStyle = pipeGrad;
+    ctx.fillRect(pipeStartX, y - 24, pipeWidth, 48);
+
+    // Animated energy stream inside conduit
+    ctx.strokeStyle = style.primary;
+    ctx.lineWidth = 3 + chute.pulse * 3;
+    ctx.globalAlpha = 0.45 + fillRatio * 0.45;
+    ctx.setLineDash([10, 8]);
+    ctx.lineDashOffset = (isLeft ? 1 : -1) * state.elapsedTime * 55;
+    ctx.beginPath();
+    ctx.moveTo(pipeStartX, y);
+    ctx.lineTo(pipeStartX + pipeWidth, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+
+    // Intake nozzle on arena rim
+    const nozzleX = isLeft ? CONFIG.ARENA_X - 2 : CONFIG.ARENA_X + CONFIG.ARENA_WIDTH + 2;
+    ctx.fillStyle = style.primary;
+    ctx.shadowColor = style.primary;
+    ctx.shadowBlur = 14 + chute.pulse * 12;
+    ctx.beginPath();
+    ctx.moveTo(nozzleX, y - 34);
+    ctx.lineTo(nozzleX - dir * 16, y - 20);
+    ctx.lineTo(nozzleX - dir * 16, y + 20);
+    ctx.lineTo(nozzleX, y + 34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Chute housing capsule
+    const boxW = 68;
+    const boxH = 210;
+    const boxX = x - boxW / 2;
+    const boxY = y - boxH / 2;
+
+    ctx.fillStyle = 'rgba(9, 14, 30, 0.92)';
+    ctx.strokeStyle = style.primary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(boxX, boxY, boxW, boxH, 14);
+    } else {
+      ctx.rect(boxX, boxY, boxW, boxH);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    // Vertical energy column inside housing
+    const meterW = 24;
+    const meterH = 128;
+    const meterX = x - meterW / 2;
+    const meterY = y - 58;
+
+    ctx.fillStyle = '#050814';
+    ctx.fillRect(meterX, meterY, meterW, meterH);
+
+    const fillH = meterH * fillRatio;
+    const meterGrad = ctx.createLinearGradient(0, meterY + meterH, 0, meterY);
+    meterGrad.addColorStop(0, style.secondary);
+    meterGrad.addColorStop(1, style.primary);
+    ctx.fillStyle = meterGrad;
+    ctx.fillRect(meterX + 2, meterY + meterH - fillH, meterW - 4, fillH);
+
+    // Spinning turbine prism above meter
+    ctx.save();
+    ctx.translate(x, boxY + 26);
+    ctx.rotate(state.elapsedTime * (1.2 + fillRatio * 3.5) * dir);
+    ctx.fillStyle = style.primary;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
+      ctx.lineTo(Math.cos(a + 0.4) * 4, Math.sin(a + 0.4) * 4);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Labels & numeric output readout
+    ctx.fillStyle = '#e7f4ff';
+    ctx.font = '700 10px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(style.label, x, boxY + boxH - 22);
+
+    ctx.fillStyle = style.primary;
+    ctx.font = '700 13px "Consolas", monospace';
+    ctx.fillText(`${Math.floor(chute.charge)}%`, x, boxY + boxH - 8);
+
+    ctx.restore();
+  },
+
+  renderCrystalNodes(ctx, state) {
+    for (let i = 0; i < state.crystalNodes.length; i++) {
+      const node = state.crystalNodes[i];
+      if (node.captured) continue;
+
+      const pulse = 1 + Math.sin(state.elapsedTime * 3.8 + node.phase) * 0.14;
+      ctx.save();
+      ctx.translate(node.x, node.y);
+      ctx.scale(pulse, pulse);
+
+      ctx.shadowColor = PALETTE.nodeGold;
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = PALETTE.nodeGold;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3 + state.elapsedTime * 0.6;
+        const r = k % 2 === 0 ? 9 : 6.5;
+        if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#fff8dc';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  },
+
+  renderResonantShards(ctx, state) {
+    for (let i = 0; i < state.shards.length; i++) {
+      const s = state.shards[i];
+
+      // Expanding harmonic resonance wave
+      if (s.pulseAlpha > 0) {
+        ctx.save();
+        ctx.strokeStyle = s.kind === 'harmonic' ? PALETTE.shardViolet : PALETTE.shardMagenta;
+        ctx.globalAlpha = s.pulseAlpha * 0.55;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.pulseRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.angle);
+
+      const primary = s.kind === 'harmonic' ? '#c084fc' : PALETTE.shardMagenta;
+      const core = s.kind === 'harmonic' ? '#f5d0fe' : '#ffd1e8';
+
+      ctx.shadowColor = primary;
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = primary;
+
+      // 4-pointed faceted crystal shard
+      ctx.beginPath();
+      for (let p = 0; p < 8; p++) {
+        const a = (p * Math.PI) / 4;
+        const r = p % 2 === 0 ? s.radius * 1.15 : s.radius * 0.48;
+        if (p === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  },
+
+  renderBoundaryWheel(ctx, state) {
+    const p = state.player;
+    if (p.invulnTimer > 0 && Math.floor(p.invulnTimer * 14) % 2 === 0) {
+      return;
+    }
+
+    ctx.save();
+    ctx.translate(p.px, p.py);
+
+    // Outer aura halo
+    const auraColor = p.isTrailing ? '#ffffff' : PALETTE.wheelOuter;
+    ctx.shadowColor = PALETTE.aetherCyan;
+    ctx.shadowBlur = p.isTrailing ? 22 : 14;
+
+    // Outer wheel ring
+    ctx.strokeStyle = auraColor;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Rotating crystalline spokes
+    ctx.save();
+    ctx.rotate(p.wheelAngle);
+    ctx.strokeStyle = PALETTE.aetherCyan;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 4, Math.sin(a) * 4);
+      ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
+      ctx.stroke();
+    }
+
+    // Inner prism core
+    ctx.fillStyle = p.isTrailing ? '#ffeb99' : PALETTE.wheelInner;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Directional heading chevron
+    const headingAngle = Math.atan2(p.dir.dy, p.dir.dx);
+    ctx.rotate(headingAngle);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(16, 0);
+    ctx.lineTo(10, -4);
+    ctx.lineTo(10, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  },
+
+  renderParticlesAndPopups(ctx, state) {
+    for (let i = 0; i < state.particles.length; i++) {
+      const p = state.particles[i];
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.font = '700 13px "Consolas", monospace';
+    ctx.textAlign = 'center';
+    for (let i = 0; i < state.floatingTexts.length; i++) {
+      const ft = state.floatingTexts[i];
+      ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.globalAlpha = 1;
+  },
+
+  updateHud(state, dom) {
+    const level = LEVELS[state.currentLevelIndex];
+    const pct = Math.floor(state.capturedPercent);
+
+    dom.hudLevel.textContent = `0${level.id}`;
+    dom.hudTerritory.textContent = `${pct}% / ${level.targetPercent}%`;
+    dom.hudTerritoryBar.style.width = `${Math.min(100, (state.capturedPercent / level.targetPercent) * 100)}%`;
+
+    const aetherPct = Math.floor(state.chutes.aether.charge);
+    const surgePct = Math.floor(state.chutes.surge.charge);
+    dom.hudChuteA.textContent = `${aetherPct}%`;
+    dom.hudChuteB.textContent = `${surgePct}%`;
+    dom.hudChuteABar.style.width = `${aetherPct * 0.5}%`;
+    dom.hudChuteBBar.style.width = `${surgePct * 0.5}%`;
+
+    dom.hudScore.textContent = String(state.score).padStart(5, '0');
+
+    // Sync shield gems only if count changed
+    if (dom.hudLives.dataset.lastLives !== String(state.lives)) {
+      dom.hudLives.dataset.lastLives = String(state.lives);
+      dom.hudLives.setAttribute('aria-label', `${state.lives} shields remaining`);
+      dom.hudLives.innerHTML = '';
+      for (let i = 0; i < CONFIG.INITIAL_LIVES; i++) {
+        const gem = document.createElement('span');
+        gem.className = i < state.lives ? 'shield-gem' : 'shield-gem lost';
+        dom.hudLives.appendChild(gem);
+      }
+    }
+  }
+};
+
+/* ============================================================================
+ * 9. GAME CONTROLLER (Bootstrap, Resize, & Main Loop)
+ * ========================================================================== */
+
+const GameController = {
+  dom: null,
+  ctx: null,
+  state: null,
+  lastTimestamp: 0,
+
+  init() {
+    this.dom = this.queryDom();
+    this.ctx = this.dom.canvas.getContext('2d');
+    this.state = createGameState();
+
+    this.buildLevelButtons();
+    this.bindUiEvents();
+    this.resizeCanvas();
+
+    LevelManager.loadLevel(this.state, 0, true);
+    GameStateManager.setState(this.state, GAME_STATES.MENU, this.dom);
+
+    InputHandler.init(
+      () => GameStateManager.togglePause(this.state, this.dom),
+      () => this.toggleAudio()
+    );
+    InputHandler.bindTouchButtons(this.dom.touchButtons);
+
+    window.addEventListener('resize', () => this.resizeCanvas());
+
+    this.lastTimestamp = performance.now();
+    requestAnimationFrame((ts) => this.loop(ts));
+  },
+
+  queryDom() {
+    return {
+      canvas: document.getElementById('game-canvas'),
+      hudLevel: document.getElementById('hud-level'),
+      hudTerritory: document.getElementById('hud-territory'),
+      hudTerritoryBar: document.getElementById('hud-territory-bar'),
+      hudChuteA: document.getElementById('hud-chute-a'),
+      hudChuteB: document.getElementById('hud-chute-b'),
+      hudChuteABar: document.getElementById('hud-chute-a-bar'),
+      hudChuteBBar: document.getElementById('hud-chute-b-bar'),
+      hudScore: document.getElementById('hud-score'),
+      hudLives: document.getElementById('hud-lives'),
+      btnAudio: document.getElementById('btn-audio'),
+      audioIcon: document.getElementById('audio-icon'),
+      btnPause: document.getElementById('btn-pause'),
+      overlayMenu: document.getElementById('overlay-menu'),
+      overlayPause: document.getElementById('overlay-pause'),
+      overlayLevelComplete: document.getElementById('overlay-level-complete'),
+      overlayGameOver: document.getElementById('overlay-gameover'),
+      levelButtons: document.getElementById('level-buttons'),
+      btnStart: document.getElementById('btn-start'),
+      btnResume: document.getElementById('btn-resume'),
+      btnRestartLevel: document.getElementById('btn-restart-level'),
+      btnQuitMenu: document.getElementById('btn-quit-menu'),
+      btnNextLevel: document.getElementById('btn-next-level'),
+      btnCompleteMenu: document.getElementById('btn-complete-menu'),
+      btnRetry: document.getElementById('btn-retry'),
+      btnGameoverMenu: document.getElementById('btn-gameover-menu'),
+      pauseChamberName: document.getElementById('pause-chamber-name'),
+      summaryCaptured: document.getElementById('summary-captured'),
+      summaryAether: document.getElementById('summary-aether'),
+      summaryScore: document.getElementById('summary-score'),
+      gameoverEyebrow: document.getElementById('gameover-eyebrow'),
+      gameoverHeading: document.getElementById('gameover-heading'),
+      gameoverDesc: document.getElementById('gameover-desc'),
+      gameoverLevel: document.getElementById('gameover-level'),
+      gameoverCaptured: document.getElementById('gameover-captured'),
+      gameoverScore: document.getElementById('gameover-score'),
+      touchButtons: document.querySelectorAll('.touch-btn')
+    };
+  },
+
+  buildLevelButtons() {
+    this.dom.levelButtons.innerHTML = '';
+    LEVELS.forEach((lvl, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = idx === 0 ? 'level-chip selected' : 'level-chip';
+      btn.textContent = `0${lvl.id} ${lvl.name}`;
+      btn.addEventListener('click', () => {
+        this.state.selectedLevelIndex = idx;
+        this.dom.levelButtons.querySelectorAll('.level-chip').forEach((el, i) => {
+          el.classList.toggle('selected', i === idx);
+        });
+        LevelManager.loadLevel(this.state, idx, true);
+      });
+      this.dom.levelButtons.appendChild(btn);
+    });
+  },
+
+  bindUiEvents() {
+    this.dom.btnStart.addEventListener('click', () => {
+      AudioSystem.ensureContext();
+      LevelManager.loadLevel(this.state, this.state.selectedLevelIndex, true);
+      GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
+    });
+
+    this.dom.btnPause.addEventListener('click', () => {
+      GameStateManager.togglePause(this.state, this.dom);
+    });
+
+    this.dom.btnResume.addEventListener('click', () => {
+      GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
+    });
+
+    this.dom.btnRestartLevel.addEventListener('click', () => {
+      LevelManager.loadLevel(this.state, this.state.currentLevelIndex, false);
+      GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
+    });
+
+    const returnToMenu = () => {
+      LevelManager.loadLevel(this.state, this.state.selectedLevelIndex, true);
+      GameStateManager.setState(this.state, GAME_STATES.MENU, this.dom);
+    };
+
+    this.dom.btnQuitMenu.addEventListener('click', returnToMenu);
+    this.dom.btnCompleteMenu.addEventListener('click', returnToMenu);
+    this.dom.btnGameoverMenu.addEventListener('click', returnToMenu);
+
+    this.dom.btnNextLevel.addEventListener('click', () => {
+      LevelManager.advanceLevel(this.state, this.dom);
+    });
+
+    this.dom.btnRetry.addEventListener('click', () => {
+      const startIndex = this.state.phase === GAME_STATES.VICTORY ? 0 : this.state.currentLevelIndex;
+      LevelManager.loadLevel(this.state, startIndex, true);
+      GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
+    });
+
+    this.dom.btnAudio.addEventListener('click', () => this.toggleAudio());
+  },
+
+  toggleAudio() {
+    const enabled = AudioSystem.toggle();
+    this.dom.audioIcon.textContent = enabled ? 'SFX: ON' : 'SFX: OFF';
+  },
+
+  resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dom.canvas.width = CONFIG.CANVAS_WIDTH * dpr;
+    this.dom.canvas.height = CONFIG.CANVAS_HEIGHT * dpr;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  },
+
+  loop(timestamp) {
+    const dt = Math.min(CONFIG.MAX_DT, Math.max(0, (timestamp - this.lastTimestamp) / 1000));
+    this.lastTimestamp = timestamp;
+
+    UpdateSystem.updateGame(this.state, dt, this.dom);
+    RenderSystem.renderGame(this.ctx, this.state, this.dom);
+
+    requestAnimationFrame((ts) => this.loop(ts));
+  }
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  GameController.init();
+});

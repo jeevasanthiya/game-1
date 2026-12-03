@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Crystal Hollow — The Geode Trails</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell" class="game-shell">
+    <!-- Top Game HUD -->
+    <header id="game-hud" class="game-hud" aria-label="Game Status HUD">
+      <div class="hud-brand">
+        <div class="hud-crystal-icon" aria-hidden="true"></div>
+        <div class="hud-title-group">
+          <h1 class="hud-title">Crystal Hollow</h1>
+          <span class="hud-subtitle">The Geode Trails</span>
+        </div>
+      </div>
+
+      <div class="hud-metrics">
+        <div class="hud-card" title="Current Geode Chamber">
+          <span class="hud-label">Chamber</span>
+          <span id="hud-level" class="hud-value">01</span>
+        </div>
+
+        <div class="hud-card hud-card-wide" title="Territory Captured vs Target">
+          <div class="hud-card-row">
+            <span class="hud-label">Territory</span>
+            <span id="hud-territory" class="hud-value">0% / 75%</span>
+          </div>
+          <div class="hud-progress-track">
+            <div id="hud-territory-bar" class="hud-progress-fill territory-fill"></div>
+          </div>
+        </div>
+
+        <div class="hud-card hud-chutes-card" title="Competing Energy Output Chutes">
+          <div class="hud-card-row">
+            <span class="hud-label chute-a-label">Aether <strong id="hud-chute-a">0%</strong></span>
+            <span class="hud-label vs-label">CHUTES</span>
+            <span class="hud-label chute-b-label"><strong id="hud-chute-b">0%</strong> Surge</span>
+          </div>
+          <div class="hud-dual-track">
+            <div id="hud-chute-a-bar" class="hud-dual-fill chute-a-fill"></div>
+            <div id="hud-chute-b-bar" class="hud-dual-fill chute-b-fill"></div>
+          </div>
+        </div>
+
+        <div class="hud-card" title="Current Score">
+          <span class="hud-label">Score</span>
+          <span id="hud-score" class="hud-value">00000</span>
+        </div>
+
+        <div class="hud-card" title="Resonance Shields Remaining">
+          <span class="hud-label">Shields</span>
+          <div id="hud-lives" class="hud-lives" aria-label="3 shields remaining"></div>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <button id="btn-audio" class="hud-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle Sound">
+          <span id="audio-icon">SFX: ON</span>
+        </button>
+        <button id="btn-pause" class="hud-btn" type="button" title="Pause Game (P / Esc)" aria-label="Pause Game">
+          Pause
+        </button>
+      </div>
+    </header>
+
+    <!-- Single-Screen Canvas Arena -->
+    <main id="arena-stage" class="arena-stage">
+      <div id="canvas-frame" class="canvas-frame">
+        <canvas id="game-canvas" width="1200" height="720" aria-label="Crystal Hollow Geode Arena"></canvas>
+
+        <!-- State Overlay: Main Menu / Level Hub -->
+        <section id="overlay-menu" class="game-overlay active" aria-labelledby="menu-heading">
+          <div class="overlay-panel">
+            <div class="panel-emblem" aria-hidden="true"></div>
+            <p class="panel-eyebrow">Geode Territory Capture</p>
+            <h2 id="menu-heading" class="panel-title">Crystal Hollow</h2>
+            <p class="panel-subtitle">The Geode Trails</p>
+            <p class="panel-desc">
+              Pilot the glowing <strong>Boundary Wheel</strong> across the crystalline floor to carve glowing geode trails
+              and seal off unclaimed cavern space. Channel crystal nodes into your <strong>Aether Chute</strong> before
+              the competing <strong>Surge Chute</strong> overloads, and dodge the bouncing <strong>Resonant Crystal Shards</strong>.
+            </p>
+
+            <div class="controls-legend">
+              <div class="legend-item"><kbd>WASD</kbd> / <kbd>Arrows</kbd> <span>Steer Wheel</span></div>
+              <div class="legend-item"><kbd>P</kbd> / <kbd>Esc</kbd> <span>Pause</span></div>
+              <div class="legend-item"><kbd>M</kbd> <span>Sound</span></div>
+            </div>
+
+            <div class="level-selector">
+              <span class="selector-label">Select Chamber</span>
+              <div id="level-buttons" class="level-buttons"></div>
+            </div>
+
+            <div class="panel-actions">
+              <button id="btn-start" class="primary-btn" type="button">Enter Chamber</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- State Overlay: Paused -->
+        <section id="overlay-pause" class="game-overlay" aria-labelledby="pause-heading">
+          <div class="overlay-panel compact-panel">
+            <p class="panel-eyebrow">Resonance Stabilized</p>
+            <h2 id="pause-heading" class="panel-title">Paused</h2>
+            <p id="pause-chamber-name" class="panel-desc">Chamber 01</p>
+            <div class="panel-actions">
+              <button id="btn-resume" class="primary-btn" type="button">Resume</button>
+              <button id="btn-restart-level" class="secondary-btn" type="button">Restart Chamber</button>
+              <button id="btn-quit-menu" class="ghost-btn" type="button">Main Hub</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- State Overlay: Level Complete -->
+        <section id="overlay-level-complete" class="game-overlay" aria-labelledby="complete-heading">
+          <div class="overlay-panel compact-panel">
+            <p class="panel-eyebrow">Geode Sealed</p>
+            <h2 id="complete-heading" class="panel-title">Chamber Stabilized</h2>
+            <div class="summary-grid">
+              <div class="summary-stat">
+                <span class="summary-label">Captured</span>
+                <span id="summary-captured" class="summary-value">0%</span>
+              </div>
+              <div class="summary-stat">
+                <span class="summary-label">Aether Output</span>
+                <span id="summary-aether" class="summary-value">0%</span>
+              </div>
+              <div class="summary-stat">
+                <span class="summary-label">Total Score</span>
+                <span id="summary-score" class="summary-value">0</span>
+              </div>
+            </div>
+            <div class="panel-actions">
+              <button id="btn-next-level" class="primary-btn" type="button">Next Chamber</button>
+              <button id="btn-complete-menu" class="ghost-btn" type="button">Main Hub</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- State Overlay: Game Over / Victory -->
+        <section id="overlay-gameover" class="game-overlay" aria-labelledby="gameover-heading">
+          <div class="overlay-panel compact-panel">
+            <p id="gameover-eyebrow" class="panel-eyebrow">Resonance Shattered</p>
+            <h2 id="gameover-heading" class="panel-title">Wheel Fractured</h2>
+            <p id="gameover-desc" class="panel-desc">The crystal shards overwhelmed your boundary shield.</p>
+            <div class="summary-grid">
+              <div class="summary-stat">
+                <span class="summary-label">Chamber</span>
+                <span id="gameover-level" class="summary-value">01</span>
+              </div>
+              <div class="summary-stat">
+                <span class="summary-label">Best Capture</span>
+                <span id="gameover-captured" class="summary-value">0%</span>
+              </div>
+              <div class="summary-stat">
+                <span class="summary-label">Final Score</span>
+                <span id="gameover-score" class="summary-value">0</span>
+              </div>
+            </div>
+            <div class="panel-actions">
+              <button id="btn-retry" class="primary-btn" type="button">Retry Chamber</button>
+              <button id="btn-gameover-menu" class="ghost-btn" type="button">Main Hub</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Responsive Touch Controls (shown on touch / narrow screens) -->
+      <div id="touch-controls" class="touch-controls" aria-label="Directional Touch Controls">
+        <button class="touch-btn touch-up" data-dir="up" type="button" aria-label="Move Up">&#9650;</button>
+        <div class="touch-mid-row">
+          <button class="touch-btn touch-left" data-dir="left" type="button" aria-label="Move Left">&#9664;</button>
+          <button class="touch-btn touch-down" data-dir="down" type="button" aria-label="Move Down">&#9660;</button>
+          <button class="touch-btn touch-right" data-dir="right" type="button" aria-label="Move Right">&#9654;</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script defer src="game.js"></script>
+</body>
+</html>
