@@ -395,6 +395,7 @@ const AudioSystem = {
   ctx: null,
   enabled: true,
   musicEnabled: true,
+  masterVolume: 0.8,
   musicTimer: null,
   musicStep: 0,
   lastWarningAt: 0,
@@ -447,13 +448,14 @@ const AudioSystem = {
         const now = this.ctx.currentTime;
         const noteFreq = scale[pattern[this.musicStep % pattern.length]];
 
+        const mv = Math.max(0.05, this.masterVolume);
         // Ethereal crystal bell arpeggio note
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(noteFreq, now);
         gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(0.022, now + 0.08);
+        gain.gain.linearRampToValueAtTime(0.022 * mv, now + 0.08);
         gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.95);
         osc.connect(gain);
         gain.connect(this.ctx.destination);
@@ -469,7 +471,7 @@ const AudioSystem = {
             padOsc.type = 'triangle';
             padOsc.frequency.setValueAtTime(padFreq, now);
             padGain.gain.setValueAtTime(0.0005, now);
-            padGain.gain.linearRampToValueAtTime(0.011, now + 0.65);
+            padGain.gain.linearRampToValueAtTime(0.011 * mv, now + 0.65);
             padGain.gain.exponentialRampToValueAtTime(0.0005, now + 3.6);
             padOsc.connect(padGain);
             padGain.connect(this.ctx.destination);
@@ -493,7 +495,7 @@ const AudioSystem = {
 
   playTone(freq, duration, type = 'sine', volume = 0.08, slideTo = null) {
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || this.masterVolume <= 0.01) return;
     try {
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
@@ -503,7 +505,7 @@ const AudioSystem = {
       if (slideTo) {
         osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
       }
-      gain.gain.setValueAtTime(volume, now);
+      gain.gain.setValueAtTime(Math.max(0.0015, volume * this.masterVolume), now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -606,6 +608,7 @@ function createGameState() {
   return {
     phase: GAME_STATES.MENU,
     unlockedMaxLevel: 1,
+    levelRecords: {},
     selectedLevelIndex: 0,
     currentLevelIndex: 0,
     score: 0,
@@ -936,7 +939,7 @@ const LevelManager = {
     return null;
   },
 
-  saveSettings(settings, sfxEnabled, musicEnabled) {
+  saveSettings(settings, sfxEnabled, musicEnabled, masterVolume = 0.8) {
     try {
       localStorage.setItem(
         'crystal_hollow_settings',
@@ -945,9 +948,34 @@ const LevelManager = {
           screenShake: settings.screenShake,
           speedMultiplier: settings.speedMultiplier,
           sfxEnabled,
-          musicEnabled
+          musicEnabled,
+          masterVolume
         })
       );
+    } catch (_) {
+      // Ignore storage errors
+    }
+  },
+
+  loadRecords() {
+    try {
+      const raw = localStorage.getItem('crystal_hollow_records');
+      if (raw) return JSON.parse(raw);
+    } catch (_) {
+      // Ignore storage errors
+    }
+    return {};
+  },
+
+  recordLevelClear(state, levelId, score, capturedPct) {
+    const key = String(levelId);
+    const prev = state.levelRecords[key] || { bestScore: 0, bestPct: 0 };
+    state.levelRecords[key] = {
+      bestScore: Math.max(prev.bestScore, score),
+      bestPct: Math.max(prev.bestPct, Math.round(capturedPct))
+    };
+    try {
+      localStorage.setItem('crystal_hollow_records', JSON.stringify(state.levelRecords));
     } catch (_) {
       // Ignore storage errors
     }
@@ -964,7 +992,13 @@ const LevelManager = {
   resetUnlockedProgress(state) {
     state.unlockedMaxLevel = 1;
     state.selectedLevelIndex = 0;
+    state.levelRecords = {};
     this.saveUnlockedProgress(1);
+    try {
+      localStorage.removeItem('crystal_hollow_records');
+    } catch (_) {
+      // Ignore storage errors
+    }
   },
 
   applyLevelDimensions(state, level) {
@@ -2252,11 +2286,12 @@ const UpdateSystem = {
       const balanceBonus = Math.round(Math.max(0, 100 - state.chutes.imbalanceDiff) * 12);
       state.score += 600 + balanceBonus;
 
-      // Unlock next chamber in localStorage & refresh Level Selection UI
+      // Save clear record & unlock next chamber in localStorage, then refresh Level Selection UI
+      LevelManager.recordLevelClear(state, level.id, state.score, state.capturedPercent);
       if (level.id < LEVELS.length) {
         LevelManager.unlockLevel(state, level.id + 1);
-        GameController.buildLevelButtons();
       }
+      GameController.buildLevelButtons();
 
       // Trigger beautiful crystal completion animation before showing summary
       const isFinal = Boolean(level.finalActivationSequence);
@@ -6151,6 +6186,7 @@ const GameController = {
     this.ctx = this.dom.canvas.getContext('2d');
     this.state = createGameState();
     this.state.unlockedMaxLevel = LevelManager.loadUnlockedProgress();
+    this.state.levelRecords = LevelManager.loadRecords();
 
     const savedSettings = LevelManager.loadSettings();
     if (savedSettings) {
@@ -6159,6 +6195,7 @@ const GameController = {
       if (typeof savedSettings.speedMultiplier === 'number') this.state.settings.speedMultiplier = savedSettings.speedMultiplier;
       if (typeof savedSettings.sfxEnabled === 'boolean') AudioSystem.enabled = savedSettings.sfxEnabled;
       if (typeof savedSettings.musicEnabled === 'boolean') AudioSystem.musicEnabled = savedSettings.musicEnabled;
+      if (typeof savedSettings.masterVolume === 'number') AudioSystem.masterVolume = savedSettings.masterVolume;
     }
 
     MenuBackdropSystem.init(this.dom.menuBgCanvas);
@@ -6258,6 +6295,8 @@ const GameController = {
       menuBackButtons: document.querySelectorAll('[data-menu-back]'),
       settingSfx: document.getElementById('setting-sfx'),
       settingMusic: document.getElementById('setting-music'),
+      settingVolume: document.getElementById('setting-volume'),
+      settingVolumeVal: document.getElementById('setting-volume-val'),
       settingFx: document.getElementById('setting-fx'),
       settingShake: document.getElementById('setting-shake'),
       settingSpeed: document.getElementById('setting-speed'),
@@ -6314,14 +6353,16 @@ const GameController = {
       if (!unlocked) card.classList.add('locked');
       card.style.setProperty('--chamber-accent', lvl.accentColor);
 
-      const lockTag = unlocked ? '' : ' • LOCKED';
+      const rec = this.state.levelRecords[String(lvl.id)];
+      const lockTag = unlocked ? (rec ? ' • CLEARED ✓' : '') : ' • LOCKED';
+      const statsExtra = rec ? ` • Best ${rec.bestScore.toLocaleString()}` : '';
       card.innerHTML = `
         <div class="chamber-card-top">
           <span class="chamber-num">Chamber 0${lvl.id}${lockTag}</span>
           <span class="chamber-gem" aria-hidden="true"></span>
         </div>
         <div class="chamber-name">${lvl.name}</div>
-        <div class="chamber-stats">${lvl.gridCols}&times;${lvl.gridRows} Grid &bull; Goal ${lvl.targetPercent}% &bull; ${lvl.shardCount} Shards</div>
+        <div class="chamber-stats">${lvl.gridCols}&times;${lvl.gridRows} Grid &bull; Goal ${lvl.targetPercent}% &bull; ${lvl.shardCount} Shards${statsExtra}</div>
         <div class="chamber-objective">${unlocked ? lvl.objective.label : `Complete Chamber 0${lvl.id - 1} to unlock`}</div>
       `;
       if (unlocked) {
@@ -6370,6 +6411,10 @@ const GameController = {
 
     this.dom.settingSfx.addEventListener('click', () => this.toggleAudio());
     this.dom.settingMusic.addEventListener('click', () => this.toggleMusic());
+    this.dom.settingVolume.addEventListener('input', (e) => {
+      AudioSystem.masterVolume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+      this.syncSettingsUi();
+    });
     this.dom.settingFx.addEventListener('click', () => {
       AudioSystem.playUiClick();
       this.state.settings.fxHigh = !this.state.settings.fxHigh;
@@ -6462,7 +6507,11 @@ const GameController = {
     this.dom.settingSpeed.textContent = isSwift ? 'SWIFT' : 'STANDARD';
     this.dom.settingSpeed.classList.toggle('active', true);
 
-    LevelManager.saveSettings(s, AudioSystem.enabled, AudioSystem.musicEnabled);
+    const volPct = Math.round(AudioSystem.masterVolume * 100);
+    this.dom.settingVolume.value = String(volPct);
+    this.dom.settingVolumeVal.textContent = `${volPct}%`;
+
+    LevelManager.saveSettings(s, AudioSystem.enabled, AudioSystem.musicEnabled, AudioSystem.masterVolume);
   },
 
   toggleAudio() {

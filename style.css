@@ -1369,6 +1369,27 @@ kbd {
   box-shadow: 0 0 12px rgba(56, 242, 216, 0.25);
 }
 
+.setting-range-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.setting-range {
+  width: 112px;
+  accent-color: #38f2d8;
+  cursor: pointer;
+}
+
+.setting-range-val {
+  min-width: 38px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #b4fff4;
+}
+
 .credits-scroll {
   width: 100%;
   display: grid;
