@@ -274,6 +274,8 @@ function createGameState() {
     },
     shards: [],
     crystalNodes: [],
+    planimeterArrays: [],
+    activeArrayCount: 0,
     particles: [],
     floatingTexts: [],
     captureFlashes: [],
@@ -522,6 +524,7 @@ const LevelManager = {
     this.initGrid(state);
     this.resetPlayer(state);
     this.initChutes(state);
+    this.initPlanimeterArrays(state, level);
     this.spawnCrystalNodes(state, level);
     this.spawnShards(state, level);
     this.initAmbientMotes(state);
@@ -574,6 +577,76 @@ const LevelManager = {
       wakePoints: [],
       invulnTimer: 0
     });
+  },
+
+  initPlanimeterArrays(state, level) {
+    const midX = Math.floor(CONFIG.GRID_COLS / 2); // 28
+    const midY = Math.floor(CONFIG.GRID_ROWS / 2); // 18
+    const reqPct = Math.max(58, level.targetPercent - 10);
+
+    const defs = [
+      {
+        id: 'NW',
+        title: 'NW • AZURE',
+        symbol: '◈',
+        x1: 1, x2: midX - 1,
+        y1: 1, y2: midY - 1,
+        panelX: 12, panelY: 16,
+        anchorX: CONFIG.ARENA_X, anchorY: CONFIG.ARENA_Y,
+        hue: '#00d4ff',
+        core: '#c8fff8'
+      },
+      {
+        id: 'NE',
+        title: 'NE • PRISM',
+        symbol: '✦',
+        x1: midX, x2: CONFIG.GRID_COLS - 2,
+        y1: 1, y2: midY - 1,
+        panelX: CONFIG.CANVAS_WIDTH - 140, panelY: 16,
+        anchorX: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH, anchorY: CONFIG.ARENA_Y,
+        hue: '#e848d8',
+        core: '#ffd6ff'
+      },
+      {
+        id: 'SW',
+        title: 'SW • VERDANT',
+        symbol: '❖',
+        x1: 1, x2: midX - 1,
+        y1: midY, y2: CONFIG.GRID_ROWS - 2,
+        panelX: 12, panelY: CONFIG.CANVAS_HEIGHT - 208,
+        anchorX: CONFIG.ARENA_X, anchorY: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT,
+        hue: '#06d6a0',
+        core: '#d1fae5'
+      },
+      {
+        id: 'SE',
+        title: 'SE • SOLAR',
+        symbol: '✧',
+        x1: midX, x2: CONFIG.GRID_COLS - 2,
+        y1: midY, y2: CONFIG.GRID_ROWS - 2,
+        panelX: CONFIG.CANVAS_WIDTH - 140, panelY: CONFIG.CANVAS_HEIGHT - 208,
+        anchorX: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH, anchorY: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT,
+        hue: '#ffd166',
+        core: '#fff7cc'
+      }
+    ];
+
+    state.planimeterArrays = defs.map((d) => {
+      const totalCells = (d.x2 - d.x1 + 1) * (d.y2 - d.y1 + 1);
+      return {
+        ...d,
+        panelW: 128,
+        panelH: 192,
+        totalCells,
+        capturedCells: 0,
+        currentPct: 0,
+        requiredPct: reqPct,
+        activated: false,
+        animTimer: 0,
+        spinAngle: Math.random() * Math.PI * 2
+      };
+    });
+    state.activeArrayCount = 0;
   },
 
   initChutes(state) {
@@ -915,6 +988,7 @@ const UpdateSystem = {
     this.updateCaptureFlashes(state, dt);
     this.updateCrystalExpansions(state, dt);
     this.updateFloatingTexts(state, dt);
+    PlanimeterSystem.update(state, dt);
 
     if (state.shakeTimer > 0) {
       state.shakeTimer = Math.max(0, state.shakeTimer - dt);
@@ -1302,7 +1376,8 @@ const UpdateSystem = {
     const areaRatio = totalNewCells / state.totalInteriorCells;
     const gainedPercent = areaRatio * 100;
     const comboMult = areaRatio > 0.14 ? 2.0 : areaRatio > 0.06 ? 1.4 : 1.0;
-    let gainedScore = Math.round(totalNewCells * 18 * comboMult);
+    const arrayMult = 1 + state.activeArrayCount * 0.15;
+    let gainedScore = Math.round(totalNewCells * 18 * comboMult * arrayMult);
 
     if (leftCapturedCount > 0) {
       const leftRatio = leftCapturedCount / state.totalInteriorCells;
@@ -1375,7 +1450,8 @@ const UpdateSystem = {
       AudioSystem.playCapture(areaRatio);
     }
 
-    // 5. Evaluate Chute Balance & Level Completion Objective
+    // 5. Evaluate Planimeter Arrays, Chute Balance & Level Completion Objective
+    PlanimeterSystem.evaluateArrays(state, this);
     this.evaluateChuteBalance(state);
     this.checkLevelCompletion(state, dom);
   },
@@ -1484,6 +1560,7 @@ const UpdateSystem = {
   },
 
   updateShards(state, dt) {
+    const slowFactor = 1 - state.activeArrayCount * 0.06;
     for (let i = 0; i < state.shards.length; i++) {
       const shard = state.shards[i];
       if (shard.neutralized) continue;
@@ -1502,7 +1579,7 @@ const UpdateSystem = {
           }
         } else {
           shard.angle += shard.spinSpeed * dt;
-          CollisionSystem.resolveShardBounce(state, shard, dt);
+          CollisionSystem.resolveShardBounce(state, shard, dt * slowFactor);
           shard.vibration = shard.phaseTimer < 0.8 ? 2.0 : 0.4;
 
           // Periodic harmonic ripple from patrolling guardians
@@ -1849,6 +1926,74 @@ const UpdateSystem = {
       if (m.x < -8) m.x = CONFIG.CANVAS_WIDTH + 8;
       if (m.x > CONFIG.CANVAS_WIDTH + 8) m.x = -8;
     }
+  }
+};
+
+/* ============================================================================
+ * 7A. PLANIMETER SYSTEM (Quadrant Measurement & Strategic Array Activation)
+ * ========================================================================== */
+
+const PlanimeterSystem = {
+  update(state, dt) {
+    for (let i = 0; i < state.planimeterArrays.length; i++) {
+      const arr = state.planimeterArrays[i];
+      arr.spinAngle += dt * (arr.activated ? 1.85 : 0.65) * (i % 2 === 0 ? 1 : -1);
+      if (arr.animTimer > 0) {
+        arr.animTimer = Math.max(0, arr.animTimer - dt);
+      }
+    }
+  },
+
+  evaluateArrays(state, updateSystem) {
+    let activeCount = 0;
+
+    for (let i = 0; i < state.planimeterArrays.length; i++) {
+      const arr = state.planimeterArrays[i];
+      let captured = 0;
+
+      for (let y = arr.y1; y <= arr.y2; y++) {
+        for (let x = arr.x1; x <= arr.x2; x++) {
+          if (state.grid[LevelManager.gridIndex(x, y)] === CELL_TYPE.CAPTURED) {
+            captured++;
+          }
+        }
+      }
+
+      arr.capturedCells = captured;
+      arr.currentPct = (captured / arr.totalCells) * 100;
+
+      if (!arr.activated && arr.currentPct >= arr.requiredPct) {
+        arr.activated = true;
+        arr.animTimer = 1.4;
+        state.score += 500;
+        AudioSystem.playNodeCollect();
+
+        const centerX = arr.panelX + arr.panelW * 0.5;
+        const centerY = arr.panelY + arr.panelH * 0.5;
+        updateSystem.spawnColourfulCrystalBurst(state, arr.anchorX, arr.anchorY, 24);
+        updateSystem.spawnColourfulCrystalBurst(state, centerX, centerY, 18);
+        updateSystem.spawnCrystalExpansion(state, arr.anchorX, arr.anchorY, 0.08, {
+          line: arr.hue,
+          glow: arr.hue,
+          core: arr.core
+        });
+        updateSystem.spawnFloatingText(state, arr.anchorX, arr.anchorY - 12, `${arr.id} ARRAY ACTIVE! +500`, arr.hue);
+      }
+
+      if (arr.activated) {
+        activeCount++;
+      }
+    }
+
+    // Strategic reward: restoring 1 shield when 2nd or 4th array comes online
+    if (activeCount > state.activeArrayCount && (activeCount === 2 || activeCount === 4)) {
+      if (state.lives < CONFIG.INITIAL_LIVES) {
+        state.lives += 1;
+        updateSystem.spawnFloatingText(state, state.player.px, state.player.py - 20, '+1 SHIELD RESTORED!', '#6ee7b7');
+      }
+    }
+
+    state.activeArrayCount = activeCount;
   }
 };
 
@@ -2219,8 +2364,9 @@ const RenderSystem = {
     // 6. Active Boundary Lines (Live Carving Trail)
     this.renderActiveTrail(ctx, state);
 
-    // 7. Crystal-Facet Planimeter Arrays (4 Corner Measurement Arrays) + Live Arena % Badge
+    // 7. Crystal-Facet Planimeter Arrays (4 Corner Measurement Arrays) + Equilibrium Guide & % Badge
     this.renderPlanimeterArrays(ctx, state);
+    this.renderEquilibriumGuide(ctx, state);
     this.renderTerritoryBadge(ctx, state);
 
     // 8. Two Competing Energy Output Chutes
@@ -2265,6 +2411,58 @@ const RenderSystem = {
     ctx.restore();
   },
 
+  renderEquilibriumGuide(ctx, state) {
+    const midX = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+    const topY = CONFIG.ARENA_Y;
+    const botY = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT;
+
+    // Subtle spatial routing meridian dividing Azure (left) vs Ember (right) territory feed
+    ctx.save();
+    ctx.strokeStyle = 'rgba(180, 225, 255, 0.16)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([6, 8]);
+    ctx.beginPath();
+    ctx.moveTo(midX, topY + 18);
+    ctx.lineTo(midX, botY - 18);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Top-rim routing cues
+    ctx.font = '700 9px "Segoe UI", sans-serif';
+    ctx.fillStyle = '#5ef7e2';
+    ctx.textAlign = 'right';
+    ctx.fillText('◀ AZURE', midX - 10, topY - 11);
+    ctx.fillStyle = '#ff9f43';
+    ctx.textAlign = 'left';
+    ctx.fillText('EMBER ▶', midX + 10, topY - 11);
+
+    // Energy Imbalance / Balance-to-Complete warning pill
+    const level = LEVELS[state.currentLevelIndex];
+    const needsBalanceToFinish = level.requiresBalance && state.capturedPercent >= level.targetPercent && !state.chutes.isBalanced;
+
+    if (state.chutes.isWarning || needsBalanceToFinish) {
+      const pulse = 0.72 + 0.28 * Math.sin(state.elapsedTime * 8);
+      const isOverload = state.chutes.azure.unstable || state.chutes.ember.unstable;
+      const msg = needsBalanceToFinish
+        ? `SEAL BLOCKED: ${state.chutes.warningLabel} TO COMPLETE!`
+        : `IMBALANCE WARNING • ${state.chutes.warningLabel}`;
+
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = isOverload ? 'rgba(120, 18, 52, 0.92)' : 'rgba(92, 46, 12, 0.90)';
+      ctx.strokeStyle = isOverload ? '#ff3b8d' : '#ffb703';
+      ctx.lineWidth = 1.6;
+      this.drawRoundedTilePath(ctx, midX - 175, topY - 46, 350, 24, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isOverload ? '#ffd6e8' : '#fef3c7';
+      ctx.font = '700 11px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(msg, midX, topY - 30);
+    }
+    ctx.restore();
+  },
+
   renderTerritoryBadge(ctx, state) {
     const level = LEVELS[state.currentLevelIndex];
     const pctText = `${state.capturedPercent.toFixed(1)}% / ${level.targetPercent}%`;
@@ -2275,19 +2473,19 @@ const RenderSystem = {
     ctx.fillStyle = 'rgba(15, 27, 62, 0.88)';
     ctx.strokeStyle = 'rgba(109, 249, 228, 0.45)';
     ctx.lineWidth = 1.4;
-    this.drawRoundedTilePath(ctx, cx - 108, by - 13, 216, 26, 12);
+    this.drawRoundedTilePath(ctx, cx - 148, by - 13, 296, 26, 12);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#a5f3fc';
     ctx.font = '700 10px "Segoe UI", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('CAPTURED', cx - 94, by + 3.5);
+    ctx.fillText(level.requiresBalance ? 'CAPTURED (SYNC REQ)' : 'CAPTURED', cx - 134, by + 3.5);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '700 12px "Consolas", monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(pctText, cx + 94, by + 4);
+    ctx.fillText(pctText, cx + 134, by + 4);
     ctx.restore();
   },
 
@@ -2356,17 +2554,32 @@ const RenderSystem = {
       ctx.restore();
     }
 
-    // Subtle danger pressure glow along the right Surge Chute intake edge
-    const surgeRatio = Math.min(1, state.chutes.surge.charge / 100);
-    const intakeX = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - CONFIG.CELL_SIZE;
-    const intakeY = CONFIG.CANVAS_HEIGHT / 2;
-    const surgeGrad = ctx.createRadialGradient(intakeX, intakeY, 8, intakeX, intakeY, 95);
-    surgeGrad.addColorStop(0, `rgba(255, 59, 141, ${0.18 + surgeRatio * 0.25})`);
-    surgeGrad.addColorStop(1, 'rgba(255, 59, 141, 0)');
-    ctx.fillStyle = surgeGrad;
-    ctx.beginPath();
-    ctx.arc(intakeX, intakeY, 95, 0, Math.PI * 2);
-    ctx.fill();
+    // Subtle danger glow on whichever chute is approaching overload
+    const azRatio = Math.min(1, state.chutes.azure.charge / 100);
+    if (azRatio > 0.72) {
+      const intakeX = CONFIG.ARENA_X + CONFIG.CELL_SIZE;
+      const intakeY = CONFIG.CANVAS_HEIGHT / 2;
+      const azGrad = ctx.createRadialGradient(intakeX, intakeY, 8, intakeX, intakeY, 90);
+      azGrad.addColorStop(0, `rgba(56, 189, 248, ${(azRatio - 0.65) * 0.8})`);
+      azGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = azGrad;
+      ctx.beginPath();
+      ctx.arc(intakeX, intakeY, 90, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const emRatio = Math.min(1, state.chutes.ember.charge / 100);
+    if (emRatio > 0.72) {
+      const intakeX = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - CONFIG.CELL_SIZE;
+      const intakeY = CONFIG.CANVAS_HEIGHT / 2;
+      const emGrad = ctx.createRadialGradient(intakeX, intakeY, 8, intakeX, intakeY, 90);
+      emGrad.addColorStop(0, `rgba(255, 120, 40, ${(emRatio - 0.65) * 0.8})`);
+      emGrad.addColorStop(1, 'rgba(255, 120, 40, 0)');
+      ctx.fillStyle = emGrad;
+      ctx.beginPath();
+      ctx.arc(intakeX, intakeY, 90, 0, Math.PI * 2);
+      ctx.fill();
+    }
   },
 
   renderStartingBeacon(ctx, state) {
@@ -2418,18 +2631,12 @@ const RenderSystem = {
   },
 
   renderPlanimeterArrays(ctx, state) {
-    const corners = [
-      { x: CONFIG.ARENA_X - 18, y: CONFIG.ARENA_Y - 18, dx: -1, dy: -1, hue: '#00d4ff' },
-      { x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH + 18, y: CONFIG.ARENA_Y - 18, dx: 1, dy: -1, hue: '#e848d8' },
-      { x: CONFIG.ARENA_X - 18, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 18, dx: -1, dy: 1, hue: '#06d6a0' },
-      { x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH + 18, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 18, dx: 1, dy: 1, hue: '#ffd166' }
-    ];
+    const midX = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+    const midY = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
 
-    const fillNorm = Math.min(1, state.capturedPercent / LEVELS[state.currentLevelIndex].targetPercent);
-
-    // Subtle planimeter axis ticks along the top & bottom arena edges
+    // Subtle planimeter quadrant divider lines along the outer border ticks
     ctx.save();
-    ctx.strokeStyle = 'rgba(130, 245, 235, 0.35)';
+    ctx.strokeStyle = 'rgba(130, 245, 235, 0.25)';
     ctx.lineWidth = 1;
     for (let gx = 4; gx < CONFIG.GRID_COLS; gx += 4) {
       const tx = CONFIG.ARENA_X + gx * CONFIG.CELL_SIZE;
@@ -2440,51 +2647,190 @@ const RenderSystem = {
       ctx.lineTo(tx, CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 7);
       ctx.stroke();
     }
+    ctx.setLineDash([4, 8]);
+    ctx.strokeStyle = 'rgba(165, 243, 252, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(CONFIG.ARENA_X + 16, midY);
+    ctx.lineTo(CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - 16, midY);
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
 
-    for (let i = 0; i < corners.length; i++) {
-      const c = corners[i];
-      ctx.save();
-      ctx.translate(c.x, c.y);
+    // Render each of the 4 Crystal-Facet Planimeter Array panels
+    for (let i = 0; i < state.planimeterArrays.length; i++) {
+      const arr = state.planimeterArrays[i];
+      const { panelX: x, panelY: y, panelW: w, panelH: h } = arr;
+      const cx = x + w * 0.5;
+      const geomY = y + 66;
+      const fillNorm = Math.min(1, arr.currentPct / arr.requiredPct);
+      const isActivating = arr.animTimer > 0;
 
-      // Rotating planimeter measurement reticle ring
       ctx.save();
-      ctx.rotate(state.elapsedTime * (i % 2 === 0 ? 0.65 : -0.65));
-      ctx.strokeStyle = c.hue;
-      ctx.globalAlpha = 0.72;
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([6, 4]);
+
+      // Energy link connecting array panel to its monitored quadrant corner
+      ctx.strokeStyle = arr.hue;
+      ctx.globalAlpha = arr.activated ? 0.65 : 0.28;
+      ctx.lineWidth = arr.activated ? 2 : 1.2;
       ctx.beginPath();
-      ctx.arc(0, 0, 15, 0, Math.PI * 2);
+      ctx.moveTo(cx, y + h * 0.5);
+      ctx.lineTo(arr.anchorX, arr.anchorY);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Glowing Crystal Frame around the Array
+      ctx.fillStyle = arr.activated ? 'rgba(16, 36, 76, 0.92)' : 'rgba(11, 20, 48, 0.88)';
+      ctx.strokeStyle = arr.hue;
+      ctx.shadowColor = arr.hue;
+      ctx.shadowBlur = arr.activated ? 18 : 9;
+      ctx.lineWidth = arr.activated ? 2.2 : 1.5;
+      this.drawRoundedTilePath(ctx, x, y, w, h, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Corner crystal frame bevel ticks
+      ctx.strokeStyle = arr.core;
+      ctx.globalAlpha = arr.activated ? 0.85 : 0.4;
+      ctx.lineWidth = 1.2;
+      this.drawRoundedTilePath(ctx, x + 4, y + 4, w - 8, h - 8, 10);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Array Title Header
+      ctx.fillStyle = arr.core;
+      ctx.font = '700 10px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(arr.title, cx, y + 18);
+
+      // Animated Geometric Patterns, Rotating Crystal Facets & Magical Symbols
+      ctx.save();
+      ctx.translate(cx, geomY);
+
+      // Outer sacred geometry octagon + dashed reticle
+      ctx.save();
+      ctx.rotate(arr.spinAngle);
+      ctx.strokeStyle = arr.hue;
+      ctx.globalAlpha = arr.activated ? 0.9 : 0.55;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
+
+      // Rotating geometric hexagram triangles
+      for (let tri = 0; tri < 2; tri++) {
+        ctx.save();
+        ctx.rotate((tri * Math.PI) / 3);
+        ctx.strokeStyle = tri === 0 ? arr.hue : arr.core;
+        ctx.globalAlpha = arr.activated ? 0.72 : 0.35;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        for (let v = 0; v < 3; v++) {
+          const a = (v * Math.PI * 2) / 3;
+          const r = 24;
+          if (v === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.restore();
 
-      // Faceted crystal sensor prism core
-      ctx.shadowColor = c.hue;
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = c.hue;
-      ctx.beginPath();
-      ctx.moveTo(0, -10);
-      ctx.lineTo(9, 0);
-      ctx.lineTo(0, 10);
-      ctx.lineTo(-9, 0);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Mini 4-facet planimeter gauge bar extending outward
-      const barX = c.dx > 0 ? 18 : -54;
-      const barY = -4;
-      for (let seg = 0; seg < 4; seg++) {
-        const lit = fillNorm >= (seg + 1) * 0.25;
-        ctx.fillStyle = lit ? c.hue : 'rgba(130, 175, 225, 0.22)';
-        this.drawRoundedTilePath(ctx, barX + seg * 9, barY, 7, 8, 2);
+      // Counter-rotating Crystal Facet Core
+      ctx.save();
+      ctx.rotate(-arr.spinAngle * 1.4);
+      ctx.shadowColor = arr.hue;
+      ctx.shadowBlur = arr.activated ? 16 : 8;
+      for (let f = 0; f < 6; f++) {
+        const a0 = (f * Math.PI) / 3;
+        const a1 = a0 + Math.PI / 3;
+        ctx.fillStyle = f % 2 === 0 ? arr.hue : arr.core;
+        ctx.globalAlpha = arr.activated ? 0.88 : 0.48;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a0) * 14, Math.sin(a0) * 14);
+        ctx.lineTo(Math.cos(a1) * 14, Math.sin(a1) * 14);
+        ctx.closePath();
         ctx.fill();
+      }
+      ctx.restore();
+
+      // Magical Symbol Glyph at center + 4 orbiting rune pips
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 13px "Segoe UI Symbol", "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(arr.symbol, 0, 1);
+
+      for (let r = 0; r < 4; r++) {
+        const ra = arr.spinAngle * 0.8 + (r * Math.PI) / 2;
+        ctx.fillStyle = arr.activated ? '#ffffff' : arr.hue;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ra) * 30, Math.sin(ra) * 30, arr.activated ? 2.4 : 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Beautiful Activation Burst Ring when array reaches required territory
+      if (isActivating) {
+        const t = arr.animTimer / 1.4;
+        const burstR = 26 + (1 - t) * 44;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = t * 0.9;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, burstR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Activation Status Pill
+      const statusText = arr.activated ? 'ACTIVE ✓' : 'SCANNING';
+      ctx.fillStyle = arr.activated ? 'rgba(6, 214, 160, 0.24)' : 'rgba(20, 34, 72, 0.85)';
+      ctx.strokeStyle = arr.activated ? '#6ee7b7' : 'rgba(148, 185, 235, 0.35)';
+      ctx.lineWidth = 1;
+      this.drawRoundedTilePath(ctx, cx - 38, y + 106, 76, 17, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = arr.activated ? '#6ee7b7' : '#cbdcf5';
+      ctx.font = '700 9px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(statusText, cx, y + 118);
+
+      // Current vs Required Capture Percentage
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 11.5px "Consolas", monospace';
+      ctx.fillText(`${arr.currentPct.toFixed(0)}% / ${arr.requiredPct}%`, cx, y + 139);
+
+      // Crystal Progress Bar
+      const barW = w - 24;
+      const barX = x + 12;
+      const barY = y + 146;
+      ctx.fillStyle = '#081028';
+      this.drawRoundedTilePath(ctx, barX, barY, barW, 7, 3.5);
+      ctx.fill();
+
+      if (fillNorm > 0.01) {
+        ctx.fillStyle = arr.activated ? '#6ee7b7' : arr.hue;
+        this.drawRoundedTilePath(ctx, barX + 1, barY + 1, (barW - 2) * fillNorm, 5, 2.5);
+        ctx.fill();
+      }
+
+      // Area Measurement Readout (captured vs total region cells)
+      ctx.fillStyle = '#9db7da';
+      ctx.font = '600 9.5px "Consolas", monospace';
+      ctx.fillText(`AREA ${arr.capturedCells}/${arr.totalCells} u²`, cx, y + 170);
+
+      // Quadrant highlight corner bracket inside the arena when array is active
+      if (arr.activated) {
+        const qx = arr.x1 === 1 ? CONFIG.ARENA_X + 6 : CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - 24;
+        const qy = arr.y1 === 1 ? CONFIG.ARENA_Y + 6 : CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT - 24;
+        ctx.strokeStyle = arr.hue;
+        ctx.globalAlpha = 0.65;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(qx, qy, 18, 18);
       }
 
       ctx.restore();
@@ -2574,47 +2920,55 @@ const RenderSystem = {
   },
 
   renderCompetingChutes(ctx, state) {
-    this.drawChuteUnit(ctx, state, state.chutes.aether, {
+    this.drawChuteUnit(ctx, state, state.chutes.azure, {
       side: 'left',
-      label: 'AETHER OUT',
-      primary: PALETTE.aetherCyan,
-      secondary: '#0088aa'
+      kind: 'azure',
+      label: 'AZURE CHUTE',
+      primary: '#38f2d8',
+      secondary: '#0284c7',
+      housingBg: 'rgba(12, 34, 72, 0.92)'
     });
 
-    this.drawChuteUnit(ctx, state, state.chutes.surge, {
+    this.drawChuteUnit(ctx, state, state.chutes.ember, {
       side: 'right',
-      label: 'SURGE OUT',
-      primary: PALETTE.surgeRose,
-      secondary: PALETTE.surgeAmber
+      kind: 'ember',
+      label: 'EMBER CHUTE',
+      primary: '#ffb703',
+      secondary: '#f94144',
+      housingBg: 'rgba(48, 20, 32, 0.92)'
     });
   },
 
   drawChuteUnit(ctx, state, chute, style) {
     const isLeft = style.side === 'left';
-    const x = chute.x;
-    const y = chute.y;
+    const isAzure = style.kind === 'azure';
+    const jitterX = chute.unstable ? (Math.random() - 0.5) * 3 : 0;
+    const jitterY = chute.unstable ? (Math.random() - 0.5) * 3 : 0;
+    const x = chute.x + jitterX;
+    const y = chute.y + jitterY;
     const dir = isLeft ? 1 : -1;
     const fillRatio = Math.max(0, Math.min(1, chute.charge / 100));
+    const accent = chute.unstable ? '#ff2e88' : style.primary;
 
     ctx.save();
 
-    // Conduit pipe connecting to the arena wall
-    const pipeStartX = isLeft ? x + 28 : CONFIG.ARENA_X + CONFIG.ARENA_WIDTH;
-    const pipeWidth = isLeft ? CONFIG.ARENA_X - (x + 28) : x - 28 - (CONFIG.ARENA_X + CONFIG.ARENA_WIDTH);
+    // Conduit pipe connecting chute to arena wall
+    const pipeStartX = isLeft ? x + 32 : CONFIG.ARENA_X + CONFIG.ARENA_WIDTH;
+    const pipeWidth = isLeft ? CONFIG.ARENA_X - (x + 32) : x - 32 - (CONFIG.ARENA_X + CONFIG.ARENA_WIDTH);
 
     const pipeGrad = ctx.createLinearGradient(pipeStartX, y - 24, pipeStartX, y + 24);
-    pipeGrad.addColorStop(0, '#131d3a');
-    pipeGrad.addColorStop(0.5, '#253969');
-    pipeGrad.addColorStop(1, '#131d3a');
+    pipeGrad.addColorStop(0, isAzure ? '#0f254d' : '#3d1924');
+    pipeGrad.addColorStop(0.5, isAzure ? '#1e4a8a' : '#7a2e2e');
+    pipeGrad.addColorStop(1, isAzure ? '#0f254d' : '#3d1924');
     ctx.fillStyle = pipeGrad;
     ctx.fillRect(pipeStartX, y - 24, pipeWidth, 48);
 
-    // Animated energy stream inside conduit
-    ctx.strokeStyle = style.primary;
-    ctx.lineWidth = 3 + chute.pulse * 3;
-    ctx.globalAlpha = 0.45 + fillRatio * 0.45;
+    // Animated energy flow wave inside conduit
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3.2 + chute.pulse * 3;
+    ctx.globalAlpha = 0.55 + fillRatio * 0.42;
     ctx.setLineDash([10, 8]);
-    ctx.lineDashOffset = (isLeft ? 1 : -1) * state.elapsedTime * 55;
+    ctx.lineDashOffset = (isLeft ? 1 : -1) * state.elapsedTime * (45 + fillRatio * 55);
     ctx.beginPath();
     ctx.moveTo(pipeStartX, y);
     ctx.lineTo(pipeStartX + pipeWidth, y);
@@ -2622,80 +2976,125 @@ const RenderSystem = {
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
-    // Intake nozzle on arena rim
+    // Distinct Intake Nozzle shape (Cryo-octagonal for Azure, Flared Flame-horn for Ember)
     const nozzleX = isLeft ? CONFIG.ARENA_X - 2 : CONFIG.ARENA_X + CONFIG.ARENA_WIDTH + 2;
-    ctx.fillStyle = style.primary;
-    ctx.shadowColor = style.primary;
+    ctx.fillStyle = accent;
+    ctx.shadowColor = accent;
     ctx.shadowBlur = 14 + chute.pulse * 12;
     ctx.beginPath();
-    ctx.moveTo(nozzleX, y - 34);
-    ctx.lineTo(nozzleX - dir * 16, y - 20);
-    ctx.lineTo(nozzleX - dir * 16, y + 20);
-    ctx.lineTo(nozzleX, y + 34);
+    if (isAzure) {
+      ctx.moveTo(nozzleX, y - 34);
+      ctx.lineTo(nozzleX - dir * 16, y - 22);
+      ctx.lineTo(nozzleX - dir * 16, y + 22);
+      ctx.lineTo(nozzleX, y + 34);
+    } else {
+      ctx.moveTo(nozzleX, y - 38);
+      ctx.lineTo(nozzleX - dir * 18, y - 16);
+      ctx.lineTo(nozzleX - dir * 12, y);
+      ctx.lineTo(nozzleX - dir * 18, y + 16);
+      ctx.lineTo(nozzleX, y + 38);
+    }
     ctx.closePath();
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Chute housing capsule with subtle glowing crystal edges
-    const boxW = 68;
-    const boxH = 210;
+    // Distinct Chute Housing Capsule + Decorative Fins
+    const boxW = 74;
+    const boxH = 248;
     const boxX = x - boxW / 2;
     const boxY = y - boxH / 2;
 
-    ctx.fillStyle = 'rgba(18, 30, 68, 0.90)';
-    ctx.strokeStyle = style.primary;
-    ctx.shadowColor = style.primary;
-    ctx.shadowBlur = 12;
-    ctx.lineWidth = 2;
-    this.drawRoundedTilePath(ctx, boxX, boxY, boxW, boxH, 14);
+    // Side cryo/furnace fins
+    ctx.fillStyle = style.secondary;
+    ctx.globalAlpha = 0.65;
+    for (let f = -1; f <= 1; f += 2) {
+      const fy = y + f * 72;
+      ctx.beginPath();
+      ctx.moveTo(x - dir * 36, fy - 12);
+      ctx.lineTo(x - dir * 46, fy);
+      ctx.lineTo(x - dir * 36, fy + 12);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = style.housingBg;
+    ctx.strokeStyle = accent;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = chute.unstable ? 20 : 12;
+    ctx.lineWidth = chute.unstable ? 2.6 : 2;
+    this.drawRoundedTilePath(ctx, boxX, boxY, boxW, boxH, isAzure ? 16 : 8);
     ctx.fill();
     ctx.stroke();
     ctx.shadowBlur = 0;
 
-    // Vertical energy column inside housing
-    const meterW = 24;
-    const meterH = 128;
+    // Segmented Throughput Meter Column + Optimal Balanced Band Markers
+    const meterW = 26;
+    const meterH = 124;
     const meterX = x - meterW / 2;
-    const meterY = y - 58;
+    const meterY = y - 62;
 
-    ctx.fillStyle = '#0d1738';
+    ctx.fillStyle = '#090f24';
     this.drawRoundedTilePath(ctx, meterX, meterY, meterW, meterH, 6);
     ctx.fill();
+
+    // Optimal zone tick markers (25% - 75%)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.fillRect(meterX - 4, meterY + meterH * 0.25, meterW + 8, 1.5);
+    ctx.fillRect(meterX - 4, meterY + meterH * 0.75, meterW + 8, 1.5);
 
     const fillH = meterH * fillRatio;
     const meterGrad = ctx.createLinearGradient(0, meterY + meterH, 0, meterY);
     meterGrad.addColorStop(0, style.secondary);
-    meterGrad.addColorStop(1, style.primary);
+    meterGrad.addColorStop(1, accent);
     ctx.fillStyle = meterGrad;
     if (fillH > 2) {
       this.drawRoundedTilePath(ctx, meterX + 2, meterY + meterH - fillH, meterW - 4, fillH, 4);
       ctx.fill();
     }
 
-    // Spinning turbine prism above meter
+    // Distinct Spinning Turbine (6-point Cryo-Prism for Azure, 4-blade Solar-Flame for Ember)
     ctx.save();
-    ctx.translate(x, boxY + 26);
-    ctx.rotate(state.elapsedTime * (1.2 + fillRatio * 3.5) * dir);
-    ctx.fillStyle = style.primary;
+    ctx.translate(x, boxY + 28);
+    ctx.rotate(state.elapsedTime * (1.2 + fillRatio * 4.2) * dir);
+    ctx.fillStyle = accent;
     ctx.beginPath();
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2;
-      ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
-      ctx.lineTo(Math.cos(a + 0.4) * 4, Math.sin(a + 0.4) * 4);
+    if (isAzure) {
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        ctx.lineTo(Math.cos(a) * 12, Math.sin(a) * 12);
+        ctx.lineTo(Math.cos(a + Math.PI / 6) * 4.5, Math.sin(a + Math.PI / 6) * 4.5);
+      }
+    } else {
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        ctx.lineTo(Math.cos(a) * 13, Math.sin(a) * 13);
+        ctx.lineTo(Math.cos(a + 0.35) * 6, Math.sin(a + 0.35) * 6);
+        ctx.lineTo(Math.cos(a + 0.75) * 3.5, Math.sin(a + 0.75) * 3.5);
+      }
     }
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // Labels & numeric output readout
-    ctx.fillStyle = '#e7f4ff';
-    ctx.font = '700 10px "Segoe UI", sans-serif';
+    // Chute Name, Throughput (MW), Saturation %, & Efficiency Indicator
     ctx.textAlign = 'center';
-    ctx.fillText(style.label, x, boxY + boxH - 22);
+    ctx.fillStyle = '#e7f4ff';
+    ctx.font = '700 9.5px "Segoe UI", sans-serif';
+    ctx.fillText(style.label, x, boxY + boxH - 46);
 
-    ctx.fillStyle = style.primary;
+    ctx.fillStyle = accent;
     ctx.font = '700 13px "Consolas", monospace';
-    ctx.fillText(`${Math.floor(chute.charge)}%`, x, boxY + boxH - 8);
+    ctx.fillText(`${Math.floor(chute.charge)}%`, x, boxY + boxH - 31);
+
+    ctx.fillStyle = '#cbdcf5';
+    ctx.font = '700 10px "Consolas", monospace';
+    ctx.fillText(`${chute.throughput} MW`, x, boxY + boxH - 18);
+
+    const effColor = chute.unstable ? '#ff5ea8' : chute.efficiency >= 75 ? '#6ee7b7' : '#fde68a';
+    ctx.fillStyle = effColor;
+    ctx.font = '700 9.5px "Consolas", monospace';
+    ctx.fillText(chute.unstable ? 'UNSTABLE!' : `EFF ${chute.efficiency}%`, x, boxY + boxH - 6);
 
     ctx.restore();
   },
@@ -3119,12 +3518,22 @@ const RenderSystem = {
     dom.hudTerritory.textContent = `${pctDisplay}% / ${level.targetPercent}%`;
     dom.hudTerritoryBar.style.width = `${Math.min(100, (state.capturedPercent / level.targetPercent) * 100)}%`;
 
-    const aetherPct = Math.floor(state.chutes.aether.charge);
-    const surgePct = Math.floor(state.chutes.surge.charge);
-    dom.hudChuteA.textContent = `${aetherPct}%`;
-    dom.hudChuteB.textContent = `${surgePct}%`;
-    dom.hudChuteABar.style.width = `${aetherPct * 0.5}%`;
-    dom.hudChuteBBar.style.width = `${surgePct * 0.5}%`;
+    const az = state.chutes.azure;
+    const em = state.chutes.ember;
+    const azurePct = Math.floor(az.charge);
+    const emberPct = Math.floor(em.charge);
+
+    dom.hudChuteA.textContent = `${azurePct}%`;
+    dom.hudChuteB.textContent = `${emberPct}%`;
+    dom.hudChuteABar.style.width = `${azurePct * 0.5}%`;
+    dom.hudChuteBBar.style.width = `${emberPct * 0.5}%`;
+    dom.hudEffA.textContent = `EFF ${az.efficiency}%`;
+    dom.hudEffB.textContent = `EFF ${em.efficiency}%`;
+
+    const isUnstable = az.unstable || em.unstable;
+    dom.hudBalanceBadge.textContent = isUnstable ? 'UNSTABLE' : state.chutes.isBalanced ? 'BALANCED' : 'IMBALANCE';
+    dom.hudBalanceBadge.className = `hud-balance-badge ${isUnstable ? 'unstable' : state.chutes.isBalanced ? 'balanced' : 'warning'}`;
+    dom.hudChutesCard.classList.toggle('imbalance-alert', state.chutes.isWarning);
 
     dom.hudScore.textContent = String(state.score).padStart(5, '0');
 
@@ -3587,10 +3996,14 @@ const GameController = {
       hudLevel: document.getElementById('hud-level'),
       hudTerritory: document.getElementById('hud-territory'),
       hudTerritoryBar: document.getElementById('hud-territory-bar'),
+      hudChutesCard: document.getElementById('hud-chutes-card'),
+      hudBalanceBadge: document.getElementById('hud-balance-badge'),
       hudChuteA: document.getElementById('hud-chute-a'),
       hudChuteB: document.getElementById('hud-chute-b'),
       hudChuteABar: document.getElementById('hud-chute-a-bar'),
       hudChuteBBar: document.getElementById('hud-chute-b-bar'),
+      hudEffA: document.getElementById('hud-eff-a'),
+      hudEffB: document.getElementById('hud-eff-b'),
       hudScore: document.getElementById('hud-score'),
       hudLives: document.getElementById('hud-lives'),
       btnAudio: document.getElementById('btn-audio'),
@@ -3660,13 +4073,14 @@ const GameController = {
       card.type = 'button';
       card.className = idx === this.state.selectedLevelIndex ? 'chamber-card selected' : 'chamber-card';
       card.style.setProperty('--chamber-accent', lvl.accentColor);
+      const balanceNote = lvl.requiresBalance ? ' &bull; Sync Chutes' : '';
       card.innerHTML = `
         <div class="chamber-card-top">
           <span class="chamber-num">Chamber 0${lvl.id}</span>
           <span class="chamber-gem" aria-hidden="true"></span>
         </div>
         <div class="chamber-name">${lvl.name}</div>
-        <div class="chamber-stats">Goal ${lvl.targetPercent}% &bull; ${lvl.shardCount} Shards &bull; ${lvl.nodeCount} Nodes</div>
+        <div class="chamber-stats">Goal ${lvl.targetPercent}% &bull; ${lvl.shardCount} Shards${balanceNote}</div>
       `;
       card.addEventListener('click', () => {
         AudioSystem.playTrailStep();
