@@ -248,6 +248,7 @@ function createGameState() {
     particles: [],
     floatingTexts: [],
     captureFlashes: [],
+    crystalExpansions: [],
     ambientMotes: [],
     shakeTimer: 0,
     shakeIntensity: 0,
@@ -498,6 +499,7 @@ const LevelManager = {
     state.particles = [];
     state.floatingTexts = [];
     state.captureFlashes = [];
+    state.crystalExpansions = [];
     state.shakeTimer = 0;
     state.dirtyTerritory = true;
     InputHandler.reset();
@@ -789,6 +791,7 @@ const UpdateSystem = {
     this.updateAmbientMotes(state, dt);
     this.updateParticles(state, dt);
     this.updateCaptureFlashes(state, dt);
+    this.updateCrystalExpansions(state, dt);
     this.updateFloatingTexts(state, dt);
 
     if (state.shakeTimer > 0) {
@@ -960,6 +963,7 @@ const UpdateSystem = {
       player.sparkTimer += dt;
       if (player.sparkTimer > 0.045) {
         player.sparkTimer = 0;
+        const energy = BoundaryWheelSystem.getEnergyProfile(state);
         state.particles.push({
           x: player.px - player.dir.dx * 6 + (Math.random() - 0.5) * 6,
           y: player.py - player.dir.dy * 6 + (Math.random() - 0.5) * 6,
@@ -968,7 +972,7 @@ const UpdateSystem = {
           life: 0.28,
           maxLife: 0.28,
           size: 1.6 + Math.random() * 1.4,
-          color: player.isTrailing ? PALETTE.nodeGold : PALETTE.aetherCyan
+          color: player.isTrailing ? energy.core : energy.line
         });
       }
     } else {
@@ -1163,7 +1167,7 @@ const UpdateSystem = {
 
     state.score += gainedScore;
 
-    // Visual celebration & clear territory % feedback
+    // Visual celebration, crystal expansion wave & clear territory % feedback
     const fxPos = enclosedCells.length > 0
       ? LevelManager.gridToWorldCenter(
           Math.round(enclosedCentroidX / enclosedCells.length),
@@ -1171,15 +1175,17 @@ const UpdateSystem = {
         )
       : { x: state.player.px, y: state.player.py };
 
-    this.spawnSparkBurst(state, fxPos.x, fxPos.y, PALETTE.aetherCyan, Math.min(28, 8 + enclosedCells.length));
+    const wheelEnergy = BoundaryWheelSystem.getEnergyProfile(state);
+    this.spawnCrystalExpansion(state, fxPos.x, fxPos.y, areaRatio, wheelEnergy);
+    this.spawnSparkBurst(state, fxPos.x, fxPos.y, wheelEnergy.line, Math.min(32, 10 + enclosedCells.length));
     this.spawnChuteStream(state, fxPos.x, fxPos.y, state.chutes.aether, PALETTE.aetherCyan);
     const pctLabel = gainedPercent >= 0.1 ? ` (+${gainedPercent.toFixed(1)}%)` : '';
     this.spawnFloatingText(
       state,
       fxPos.x,
       fxPos.y,
-      comboMult > 1 ? `+${gainedScore}${pctLabel}` : `+${gainedScore}${pctLabel}`,
-      PALETTE.aetherCyan
+      `+${gainedScore}${pctLabel}`,
+      wheelEnergy.core
     );
 
     if (nodesCapturedNow > 0) {
@@ -1424,6 +1430,47 @@ const UpdateSystem = {
     }
   },
 
+  spawnCrystalExpansion(state, x, y, areaRatio, energyProfile) {
+    const maxRadius = 68 + Math.min(180, areaRatio * 720);
+    const shardRays = [];
+    const count = 12;
+    for (let i = 0; i < count; i++) {
+      shardRays.push({
+        angle: (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.15,
+        speedScale: 0.78 + Math.random() * 0.42,
+        size: 4 + Math.random() * 4
+      });
+    }
+    state.crystalExpansions.push({
+      x,
+      y,
+      radius: 12,
+      maxRadius,
+      life: 0.58,
+      maxLife: 0.58,
+      rotation: Math.random() * Math.PI,
+      color: energyProfile.line,
+      glow: energyProfile.glow,
+      core: energyProfile.core,
+      rays: shardRays
+    });
+  },
+
+  updateCrystalExpansions(state, dt) {
+    for (let i = state.crystalExpansions.length - 1; i >= 0; i--) {
+      const ex = state.crystalExpansions[i];
+      ex.life -= dt;
+      ex.rotation += dt * 1.4;
+      const progress = 1 - Math.max(0, ex.life / ex.maxLife);
+      // Smooth cubic ease-out expansion
+      const eased = 1 - Math.pow(1 - progress, 3);
+      ex.radius = 12 + (ex.maxRadius - 12) * eased;
+      if (ex.life <= 0) {
+        state.crystalExpansions.splice(i, 1);
+      }
+    }
+  },
+
   updateFloatingTexts(state, dt) {
     for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
       const ft = state.floatingTexts[i];
@@ -1444,6 +1491,60 @@ const UpdateSystem = {
       if (m.x < -8) m.x = CONFIG.CANVAS_WIDTH + 8;
       if (m.x > CONFIG.CANVAS_WIDTH + 8) m.x = -8;
     }
+  }
+};
+
+/* ============================================================================
+ * 7B. BOUNDARY WHEEL SYSTEM (Energy Profiles & Visual State)
+ * ========================================================================== */
+
+const BoundaryWheelSystem = {
+  ENERGY_TIERS: {
+    calm: {
+      tier: 'CYAN',
+      line: '#48f5e0',
+      glow: '#00d4ff',
+      core: '#c8fff8',
+      wakeRgba: '72, 245, 224',
+      tileFill: 'rgba(0, 212, 255, 0.44)',
+      segmentAlt: '#7dd3fc'
+    },
+    harmonic: {
+      tier: 'TURQUOISE',
+      line: '#5cffc4',
+      glow: '#06d6a0',
+      core: '#d1fae5',
+      wakeRgba: '92, 255, 196',
+      tileFill: 'rgba(6, 214, 160, 0.46)',
+      segmentAlt: '#67f8e4'
+    },
+    solar: {
+      tier: 'GOLD',
+      line: '#ffe066',
+      glow: '#ffb703',
+      core: '#fff7cc',
+      wakeRgba: '255, 224, 102',
+      tileFill: 'rgba(255, 183, 3, 0.46)',
+      segmentAlt: '#fde68a'
+    },
+    prism: {
+      tier: 'PRISM',
+      line: '#ff70d9',
+      glow: '#d946ef',
+      core: '#ffe4fa',
+      wakeRgba: '255, 112, 217',
+      tileFill: 'rgba(217, 70, 239, 0.48)',
+      segmentAlt: '#c084fc'
+    }
+  },
+
+  getEnergyProfile(state) {
+    const aether = state.chutes.aether.charge;
+    const surge = state.chutes.surge.charge;
+    if (aether >= 82 || surge >= 75) return this.ENERGY_TIERS.prism;
+    if (aether >= 52) return this.ENERGY_TIERS.solar;
+    if (aether >= 26) return this.ENERGY_TIERS.harmonic;
+    return this.ENERGY_TIERS.calm;
   }
 };
 
@@ -1772,10 +1873,11 @@ const RenderSystem = {
     // 10. Resonant Crystal Shard Hazards
     this.renderResonantShards(ctx, state);
 
-    // 11. Player Glowing Boundary Wheel
+    // 11. Player Glowing Circular Boundary Wheel
     this.renderBoundaryWheel(ctx, state);
 
-    // 12. Particles & Floating Combat/Score Popups
+    // 12. Crystal Expansion Waves, Particles & Floating Popups
+    this.renderCrystalExpansions(ctx, state);
     this.renderParticlesAndPopups(ctx, state);
 
     ctx.restore();
@@ -2007,39 +2109,69 @@ const RenderSystem = {
   renderActiveTrail(ctx, state) {
     if (state.trailCells.length === 0) return;
 
-    ctx.save();
-    ctx.shadowColor = PALETTE.trailGlow;
-    ctx.shadowBlur = 14;
-
+    const energy = BoundaryWheelSystem.getEnergyProfile(state);
     const cs = CONFIG.CELL_SIZE;
+    const pulse = 0.72 + 0.28 * Math.sin(state.elapsedTime * 9);
+
+    ctx.save();
+    ctx.shadowColor = energy.glow;
+    ctx.shadowBlur = 16;
+
+    // Energy-colored rounded trail tiles
     for (let i = 0; i < state.trailCells.length; i++) {
       const c = state.trailCells[i];
       const rx = CONFIG.ARENA_X + c.gx * cs;
       const ry = CONFIG.ARENA_Y + c.gy * cs;
 
       this.drawRoundedTilePath(ctx, rx + 1.5, ry + 1.5, cs - 3, cs - 3, 3.5);
-      ctx.fillStyle = 'rgba(255, 209, 102, 0.45)';
+      ctx.fillStyle = energy.tileFill;
       ctx.fill();
 
-      this.drawRoundedTilePath(ctx, rx + 4, ry + 4, cs - 8, cs - 8, 2);
-      ctx.fillStyle = PALETTE.trailCore;
+      this.drawRoundedTilePath(ctx, rx + 4.5, ry + 4.5, cs - 9, cs - 9, 2);
+      ctx.fillStyle = energy.core;
+      ctx.globalAlpha = 0.85;
       ctx.fill();
+      ctx.globalAlpha = 1;
     }
 
-    // Continuous glowing active boundary line connecting anchor -> trail -> wheel
+    // Build path from safeAnchor -> trailCells -> Boundary Wheel
     const anchorPos = LevelManager.gridToWorldCenter(state.player.safeAnchor.gx, state.player.safeAnchor.gy);
-    ctx.strokeStyle = PALETTE.trailLine;
-    ctx.lineWidth = 3;
+    const buildPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(anchorPos.x, anchorPos.y);
+      for (let i = 0; i < state.trailCells.length; i++) {
+        const p = LevelManager.gridToWorldCenter(state.trailCells[i].gx, state.trailCells[i].gy);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.lineTo(state.player.px, state.player.py);
+    };
+
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(anchorPos.x, anchorPos.y);
-    for (let i = 0; i < state.trailCells.length; i++) {
-      const p = LevelManager.gridToWorldCenter(state.trailCells[i].gx, state.trailCells[i].gy);
-      ctx.lineTo(p.x, p.y);
-    }
-    ctx.lineTo(state.player.px, state.player.py);
+
+    // Outer luminous energy aura along the boundary trail
+    buildPath();
+    ctx.strokeStyle = energy.glow;
+    ctx.globalAlpha = 0.42 * pulse;
+    ctx.lineWidth = 8.5;
     ctx.stroke();
+
+    // Primary energy-colored boundary line
+    buildPath();
+    ctx.strokeStyle = energy.line;
+    ctx.globalAlpha = 0.96;
+    ctx.lineWidth = 3.4;
+    ctx.stroke();
+
+    // Animated traveling arcane energy pulses flowing toward the wheel
+    buildPath();
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([8, 14]);
+    ctx.lineDashOffset = -state.elapsedTime * 72;
+    ctx.stroke();
+    ctx.setLineDash([]);
 
     ctx.restore();
   },
@@ -2259,17 +2391,19 @@ const RenderSystem = {
       return;
     }
 
+    const energy = BoundaryWheelSystem.getEnergyProfile(state);
+
     // 1. Subtle grid-snap reticle on the current snapped cell
     const snapCellX = CONFIG.ARENA_X + p.gx * CONFIG.CELL_SIZE;
     const snapCellY = CONFIG.ARENA_Y + p.gy * CONFIG.CELL_SIZE;
     ctx.save();
-    ctx.strokeStyle = p.isTrailing ? 'rgba(255, 209, 102, 0.55)' : 'rgba(111, 255, 233, 0.45)';
+    ctx.strokeStyle = p.isTrailing ? energy.line : 'rgba(111, 255, 233, 0.45)';
     ctx.lineWidth = 1.4;
     this.drawRoundedTilePath(ctx, snapCellX + 1, snapCellY + 1, CONFIG.CELL_SIZE - 2, CONFIG.CELL_SIZE - 2, 3);
     ctx.stroke();
     ctx.restore();
 
-    // 2. Glowing player motion wake trail
+    // 2. Glowing energy-colored player motion wake trail
     if (p.wakePoints.length > 1) {
       ctx.save();
       ctx.lineCap = 'round';
@@ -2278,10 +2412,8 @@ const RenderSystem = {
         const a = p.wakePoints[i - 1];
         const b = p.wakePoints[i];
         const ratio = Math.max(0, b.life / b.maxLife);
-        ctx.strokeStyle = p.isTrailing
-          ? `rgba(255, 209, 102, ${ratio * 0.65})`
-          : `rgba(56, 242, 216, ${ratio * 0.58})`;
-        ctx.lineWidth = 2 + ratio * 7;
+        ctx.strokeStyle = `rgba(${energy.wakeRgba}, ${ratio * (p.isTrailing ? 0.78 : 0.56)})`;
+        ctx.lineWidth = 2.5 + ratio * (p.isTrailing ? 8.5 : 6.5);
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -2293,62 +2425,92 @@ const RenderSystem = {
     ctx.save();
     ctx.translate(p.px, p.py);
 
-    // 3. Expanding grid-snap pulse ring on turns & stops
+    // 3. Soft radial magical aura around the circular wheel
+    const auraRadius = p.isTrailing ? 32 : 24;
+    const auraGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, auraRadius);
+    auraGrad.addColorStop(0, `rgba(${energy.wakeRgba}, ${p.isTrailing ? 0.52 : 0.32})`);
+    auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, auraRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4. Clear visual indication of active drawing (pulsing dashed rune ring + orbiting gems)
+    if (p.isTrailing) {
+      const drawPulse = 1 + Math.sin(state.elapsedTime * 10) * 0.08;
+      ctx.save();
+      ctx.rotate(-state.elapsedTime * 2.8);
+      ctx.strokeStyle = energy.core;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 18.5 * drawPulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Twin orbiting arcane micro-crystals when actively carving
+      for (let orb = 0; orb < 2; orb++) {
+        const oa = orb * Math.PI;
+        ctx.fillStyle = energy.core;
+        ctx.beginPath();
+        ctx.arc(Math.cos(oa) * 18.5, Math.sin(oa) * 18.5, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 5. Expanding grid-snap pulse ring on turns & stops
     if (p.snapPulse > 0) {
       ctx.save();
-      ctx.strokeStyle = p.isTrailing ? PALETTE.nodeGold : PALETTE.aetherCyan;
-      ctx.globalAlpha = p.snapPulse * 0.65;
+      ctx.strokeStyle = energy.line;
+      ctx.globalAlpha = p.snapPulse * 0.7;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, 12 + (1 - p.snapPulse) * 14, 0, Math.PI * 2);
+      ctx.arc(0, 0, 13 + (1 - p.snapPulse) * 16, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
     // Subtle movement scale breathing
-    const scale = 1 + p.movePulse * 0.08 + p.snapPulse * 0.08;
+    const scale = 1 + p.movePulse * 0.09 + p.snapPulse * 0.08;
     ctx.scale(scale, scale);
 
-    // Outer aura halo
-    const auraColor = p.isTrailing ? '#fff5c0' : PALETTE.wheelOuter;
-    ctx.shadowColor = p.isTrailing ? PALETTE.nodeGold : PALETTE.aetherCyan;
-    ctx.shadowBlur = p.isTrailing ? 22 : 15;
+    ctx.shadowColor = energy.glow;
+    ctx.shadowBlur = p.isTrailing ? 24 : 16;
 
-    // Rotating faceted octagonal crystal wheel bezel
-    ctx.save();
-    ctx.rotate(p.wheelAngle);
-    ctx.strokeStyle = auraColor;
-    ctx.lineWidth = 2.6;
+    // 6. Glowing Circular Crystal Wheel Outer Ring
+    ctx.strokeStyle = energy.core;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4;
-      const r = 12.2;
-      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-    }
-    ctx.closePath();
+    ctx.arc(0, 0, 13.5, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 6 crystalline spokes
-    ctx.strokeStyle = p.isTrailing ? PALETTE.nodeGold : PALETTE.aetherCyan;
-    ctx.lineWidth = 1.8;
+    // 7. Animated Spinning Crystal Segments (6 faceted arc-wedges)
+    ctx.save();
+    ctx.rotate(p.wheelAngle);
     for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI) / 3;
+      const a0 = (i * Math.PI) / 3 + 0.08;
+      const a1 = a0 + Math.PI / 3 - 0.16;
+      ctx.fillStyle = i % 2 === 0 ? energy.line : energy.segmentAlt;
+      ctx.globalAlpha = p.isTrailing ? 0.85 : 0.65;
       ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * 4, Math.sin(a) * 4);
-      ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
-      ctx.stroke();
+      ctx.arc(0, 0, 12.2, a0, a1);
+      ctx.arc(0, 0, 7.6, a1, a0, true);
+      ctx.closePath();
+      ctx.fill();
     }
+    ctx.globalAlpha = 1;
     ctx.restore();
 
-    // Counter-rotating inner crystal star prism
+    // 8. Counter-rotating inner crystal prism mandala
     ctx.save();
     ctx.rotate(p.innerAngle);
-    ctx.fillStyle = p.isTrailing ? '#fde68a' : '#c4b5fd';
+    ctx.fillStyle = energy.core;
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI) / 3;
-      const r = i % 2 === 0 ? 7.2 : 3.8;
+      const r = i % 2 === 0 ? 7.4 : 3.6;
       if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
       else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
     }
@@ -2361,17 +2523,83 @@ const RenderSystem = {
     ctx.fill();
     ctx.restore();
 
-    // Smoothly pivoted directional crystal chevron
+    // 9. Smoothly pivoted directional crystal chevron
     ctx.rotate(p.visualHeading);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(17, 0);
-    ctx.lineTo(10.5, -4.4);
-    ctx.lineTo(12, 0);
-    ctx.lineTo(10.5, 4.4);
+    ctx.moveTo(18, 0);
+    ctx.lineTo(11, -4.4);
+    ctx.lineTo(12.6, 0);
+    ctx.lineTo(11, 4.4);
     ctx.closePath();
     ctx.fill();
 
+    ctx.restore();
+  },
+
+  renderCrystalExpansions(ctx, state) {
+    if (state.crystalExpansions.length === 0) return;
+
+    ctx.save();
+    for (let i = 0; i < state.crystalExpansions.length; i++) {
+      const ex = state.crystalExpansions[i];
+      const alpha = Math.max(0, ex.life / ex.maxLife);
+
+      ctx.save();
+      ctx.translate(ex.x, ex.y);
+      ctx.shadowColor = ex.glow;
+      ctx.shadowBlur = 18;
+
+      // Outer circular crystal shockwave
+      ctx.strokeStyle = ex.color;
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.lineWidth = 3 * alpha + 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, ex.radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Rotating 8-pointed crystal mandala expansion ring
+      ctx.save();
+      ctx.rotate(ex.rotation);
+      ctx.strokeStyle = ex.core;
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let k = 0; k < 16; k++) {
+        const a = (k * Math.PI) / 8;
+        const r = k % 2 === 0 ? ex.radius * 0.92 : ex.radius * 0.62;
+        if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+
+      // Radiating faceted crystal diamond shards
+      for (let rIdx = 0; rIdx < ex.rays.length; rIdx++) {
+        const ray = ex.rays[rIdx];
+        const dist = ex.radius * ray.speedScale;
+        const sx = Math.cos(ray.angle) * dist;
+        const sy = Math.sin(ray.angle) * dist;
+        const sz = ray.size * (0.45 + alpha * 0.7);
+
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(ray.angle);
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.fillStyle = rIdx % 2 === 0 ? ex.core : ex.color;
+        ctx.beginPath();
+        ctx.moveTo(sz * 1.4, 0);
+        ctx.lineTo(0, sz * 0.65);
+        ctx.lineTo(-sz, 0);
+        ctx.lineTo(0, -sz * 0.65);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
     ctx.restore();
   },
 
