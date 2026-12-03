@@ -349,27 +349,40 @@ const LEVELS = [
   },
   {
     id: 7,
-    name: 'Crown of the Hollow',
+    name: 'The Geode Core',
     gridCols: 68,
     gridRows: 42,
-    targetPercent: 84,
+    targetPercent: 80,
     shardCount: 11,
-    hazards: { guardian: 3, stationary: 3, rotating: 3, pulsating: 2 },
-    shardSpeed: 196,
+    hazards: { guardian: 4, stationary: 2, rotating: 3, pulsating: 2 },
+    shardSpeed: 212,
     nodeCount: 7,
-    ambientChuteRate: 1.45,
+    ambientChuteRate: 1.4,
     requiresBalance: true,
-    balanceTolerance: 14,
-    objective: { type: 'arrays', minArrays: 4, label: 'Capture 84%, balance ±14%, & activate all 4 Arrays' },
+    balanceTolerance: 12,
+    unstableChutes: true,
+    complexArrays: true,
+    finalActivationSequence: true,
+    layout: 'geode_core',
+    objective: {
+      type: 'arrays',
+      minArrays: 4,
+      label: 'Capture 80%, balance Chutes (±12%), & Awaken all 4 Heart Arrays'
+    },
     accentColor: '#ffd166',
     environment: {
-      bgInner: '#3f2075',
-      bgMid: '#241752',
-      bgOuter: '#130c33',
-      poolColors: ['rgba(255, 209, 102, 0.22)', 'rgba(255, 79, 163, 0.22)', 'rgba(56, 242, 216, 0.20)', 'rgba(192, 132, 252, 0.20)'],
-      unclaimedA: '#271e5c',
-      unclaimedB: '#2f246b',
-      crystalHues: ['#ffd166', '#ff4fa3', '#38f2d8', '#c084fc']
+      bgInner: '#431f7a',
+      bgMid: '#23134f',
+      bgOuter: '#100829',
+      poolColors: [
+        'rgba(255, 209, 102, 0.25)',
+        'rgba(255, 94, 168, 0.24)',
+        'rgba(56, 242, 216, 0.22)',
+        'rgba(192, 132, 252, 0.22)'
+      ],
+      unclaimedA: '#211852',
+      unclaimedB: '#291e63',
+      crystalHues: ['#ffd166', '#ff5ea8', '#38f2d8', '#38bdf8', '#c084fc', '#fb923c']
     }
   }
 ];
@@ -1293,18 +1306,19 @@ const LevelManager = {
     const isSapphire = Boolean(level && level.layout === 'sapphire_pressure');
     const isRuby = Boolean(level && level.layout === 'ruby_inferno');
     const isPrism = Boolean(level && level.layout === 'prism_convergence');
-    const count = isRuby ? 72 : isPrism ? 68 : isSapphire ? 64 : isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
+    const isGeodeCore = Boolean(level && level.layout === 'geode_core');
+    const count = isGeodeCore ? 84 : isRuby ? 72 : isPrism ? 68 : isSapphire ? 64 : isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
     state.ambientMotes = [];
     for (let i = 0; i < count; i++) {
       state.ambientMotes.push({
         x: Math.random() * CONFIG.CANVAS_WIDTH,
         y: Math.random() * CONFIG.CANVAS_HEIGHT,
-        r: isSapphire ? 2.2 + Math.random() * 4.4 : (isEmerald || isRuby || isPrism ? 1.3 : 1.0) + Math.random() * 2.3,
+        r: isSapphire ? 2.2 + Math.random() * 4.4 : (isEmerald || isRuby || isPrism || isGeodeCore ? 1.4 : 1.0) + Math.random() * 2.4,
         vx: (Math.random() - 0.5) * (isRuby ? 22 : isSapphire ? 10 : 16),
         vy: isRuby ? -16 - Math.random() * 22 : isSapphire ? -14 - Math.random() * 20 : -6 - Math.random() * 14,
-        alpha: (isEmerald || isSapphire || isRuby || isPrism ? 0.36 : 0.25) + Math.random() * 0.55,
+        alpha: (isEmerald || isSapphire || isRuby || isPrism || isGeodeCore ? 0.38 : 0.25) + Math.random() * 0.55,
         phase: Math.random() * Math.PI * 2,
-        glow: (isEmerald || isRuby || isPrism) && i % 2 === 0,
+        glow: (isEmerald || isRuby || isPrism || isGeodeCore) && i % 2 === 0,
         isBubble: isSapphire,
         isSpark: isRuby,
         hue: isRuby ? (i % 2 === 0 ? '#fbbf24' : '#fb923c') : hues[i % hues.length]
@@ -1533,11 +1547,27 @@ const UpdateSystem = {
     }
 
     if (state.completingTimer > 0) {
+      const prevTimer = state.completingTimer;
       state.completingTimer -= dt;
-      if (Math.random() < dt * 10) {
+      const level = LEVELS[state.currentLevelIndex];
+      const isFinal = Boolean(level && level.finalActivationSequence);
+      if (Math.random() < dt * (isFinal ? 20 : 10)) {
         const rx = CONFIG.ARENA_X + Math.random() * CONFIG.ARENA_WIDTH;
         const ry = CONFIG.ARENA_Y + Math.random() * CONFIG.ARENA_HEIGHT;
-        this.spawnColourfulCrystalBurst(state, rx, ry, 10);
+        this.spawnColourfulCrystalBurst(state, rx, ry, isFinal ? 16 : 10);
+      }
+      if (isFinal && Math.floor(prevTimer * 3) !== Math.floor(state.completingTimer * 3)) {
+        const cx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+        const cy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
+        const tiers = [
+          BoundaryWheelSystem.ENERGY_TIERS.calm,
+          BoundaryWheelSystem.ENERGY_TIERS.harmonic,
+          BoundaryWheelSystem.ENERGY_TIERS.solar,
+          BoundaryWheelSystem.ENERGY_TIERS.prism,
+          BoundaryWheelSystem.ENERGY_TIERS.magenta
+        ];
+        const tier = tiers[Math.floor(Math.random() * tiers.length)];
+        this.spawnCrystalExpansion(state, cx, cy, 0.22, tier);
       }
       if (state.completingTimer <= 0) {
         state.completingTimer = 0;
@@ -2066,23 +2096,37 @@ const UpdateSystem = {
       }
 
       // Trigger beautiful crystal completion animation before showing summary
-      state.completingTimer = 1.35;
+      const isFinal = Boolean(level.finalActivationSequence);
+      state.completingTimer = isFinal ? 2.85 : 1.35;
       AudioSystem.playLevelComplete();
+      if (isFinal) {
+        [659.25, 783.99, 987.77, 1318.5, 1567.98].forEach((f, idx) => {
+          setTimeout(() => AudioSystem.playTone(f, 0.34, 'triangle', 0.08), idx * 120);
+        });
+      }
       const cx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
       const cy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
-      this.spawnCrystalExpansion(state, cx, cy, 0.25, {
+      this.spawnCrystalExpansion(state, cx, cy, isFinal ? 0.36 : 0.25, {
         line: level.accentColor,
         glow: level.accentColor,
         core: '#ffffff'
       });
-      this.spawnCrystalExpansion(state, cx - 180, cy - 80, 0.14, BoundaryWheelSystem.ENERGY_TIERS.calm);
-      this.spawnCrystalExpansion(state, cx + 180, cy + 80, 0.14, BoundaryWheelSystem.ENERGY_TIERS.prism);
-      this.spawnColourfulCrystalBurst(state, cx, cy, 40);
+      this.spawnCrystalExpansion(state, cx - 180, cy - 80, isFinal ? 0.22 : 0.14, BoundaryWheelSystem.ENERGY_TIERS.calm);
+      this.spawnCrystalExpansion(state, cx + 180, cy + 80, isFinal ? 0.22 : 0.14, BoundaryWheelSystem.ENERGY_TIERS.prism);
+      if (isFinal) {
+        this.spawnCrystalExpansion(state, cx - 180, cy + 80, 0.22, BoundaryWheelSystem.ENERGY_TIERS.harmonic);
+        this.spawnCrystalExpansion(state, cx + 180, cy - 80, 0.22, BoundaryWheelSystem.ENERGY_TIERS.solar);
+      }
+      this.spawnColourfulCrystalBurst(state, cx, cy, isFinal ? 72 : 40);
       this.spawnFloatingText(
         state,
         cx,
         cy - 18,
-        level.id === 1 ? 'CRYSTAL AWAKENED!' : `CHAMBER 0${level.id} STABILIZED!`,
+        isFinal
+          ? 'THE GEODE CORE AWAKENED!'
+          : level.id === 1
+            ? 'CRYSTAL AWAKENED!'
+            : `CHAMBER 0${level.id} STABILIZED!`,
         '#ffffff'
       );
     }
@@ -2834,6 +2878,19 @@ const PlanimeterSystem = {
       }
     }
 
+    // Final Planimeter Activation Sequence on Level 7 when all 4 arrays lock into the Heart Core
+    const level = LEVELS[state.currentLevelIndex];
+    if (level && level.finalActivationSequence && activeCount === 4 && state.activeArrayCount < 4) {
+      const hcx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+      const hcy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
+      updateSystem.spawnColourfulCrystalBurst(state, hcx, hcy, 36);
+      updateSystem.spawnCrystalExpansion(state, hcx, hcy, 0.26, BoundaryWheelSystem.ENERGY_TIERS.prism);
+      updateSystem.spawnFloatingText(state, hcx, hcy - 28, 'HEART ARRAYS SYNCHRONIZED!', '#ffd166');
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+        setTimeout(() => AudioSystem.playTone(freq, 0.25, 'sine', 0.06), i * 65);
+      });
+    }
+
     state.activeArrayCount = activeCount;
   }
 };
@@ -3228,6 +3285,7 @@ const RenderSystem = {
 
     // 3. Territory Grid (Uncaptured, Captured Colourful Tiles, Safe Perimeter, Sealed Boundaries)
     ctx.drawImage(this.territoryCache, CONFIG.ARENA_X, CONFIG.ARENA_Y);
+    this.renderGeodeHeartCore(ctx, state);
     this.renderPrismBeams(ctx, state);
     this.renderPressureZones(ctx, state);
     this.renderMagicalEnergyRings(ctx, state);
@@ -3446,6 +3504,135 @@ const RenderSystem = {
       }
       ctx.restore();
     }
+  },
+
+  renderGeodeHeartCore(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'geode_core') return;
+
+    const cx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+    const cy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
+    const t = state.elapsedTime;
+    const rainbow = ['#ff5ea8', '#fb923c', '#ffd166', '#38f2d8', '#38bdf8', '#c084fc'];
+    const awakeningBoost = state.completingTimer > 0 ? 1.55 : 1 + state.activeArrayCount * 0.1;
+
+    ctx.save();
+
+    // Final Planimeter Activation Conduits from activated Corner Arrays & Chutes to the Heart Core
+    state.planimeterArrays.forEach((arr, idx) => {
+      if (!arr.activated && state.completingTimer <= 0) return;
+      const hue = rainbow[(idx + Math.floor(t * 2)) % rainbow.length];
+      ctx.save();
+      ctx.strokeStyle = hue;
+      ctx.shadowColor = hue;
+      ctx.shadowBlur = 14;
+      ctx.globalAlpha = state.completingTimer > 0 ? 0.85 : 0.45 + 0.15 * Math.sin(t * 4 + idx);
+      ctx.lineWidth = state.completingTimer > 0 ? 3.2 : 2.1;
+      ctx.beginPath();
+      ctx.moveTo(arr.anchorX, arr.anchorY);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+
+      // Gliding harmonic photon toward core
+      const pProg = (t * 0.65 + idx * 0.25) % 1;
+      const px = arr.anchorX + (cx - arr.anchorX) * pProg;
+      const py = arr.anchorY + (cy - arr.anchorY) * pProg;
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      ctx.arc(px, py, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Swirling Rainbow Core Aura
+    ctx.translate(cx, cy);
+    ctx.scale(awakeningBoost, awakeningBoost);
+    const auraGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, 74);
+    const liveHue = `hsl(${(t * 54) % 360}, 95%, 66%)`;
+    auraGrad.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+    auraGrad.addColorStop(0.35, 'rgba(255, 209, 102, 0.28)');
+    auraGrad.addColorStop(0.7, 'rgba(217, 70, 239, 0.16)');
+    auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 74, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer Sacred Rainbow Halo Ring
+    ctx.save();
+    ctx.rotate(t * 0.55);
+    ctx.strokeStyle = liveHue;
+    ctx.shadowColor = liveHue;
+    ctx.shadowBlur = 16;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([9, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 44, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Rotating 12-Petal Rainbow Crystal Lotus
+    ctx.save();
+    ctx.rotate(-t * 0.85);
+    for (let p = 0; p < 12; p++) {
+      const ang = (p * Math.PI * 2) / 12;
+      const col = rainbow[p % rainbow.length];
+      ctx.save();
+      ctx.rotate(ang);
+      ctx.fillStyle = col;
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 12;
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.moveTo(0, -10);
+      ctx.lineTo(5, -24);
+      ctx.lineTo(0, -34);
+      ctx.lineTo(-5, -24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Inner Golden Prismatic Crystal Heart Diamond
+    ctx.save();
+    ctx.rotate(t * 1.45);
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#ffd166';
+    ctx.shadowColor = '#ffd166';
+    ctx.shadowBlur = 18;
+    ctx.lineWidth = 1.8;
+    ctx.globalAlpha = 0.92;
+    ctx.beginPath();
+    for (let v = 0; v < 6; v++) {
+      const a = (v * Math.PI) / 3;
+      const r = v % 2 === 0 ? 15 : 10;
+      if (v === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // 4 Orbiting Micro-Crystal Satellites
+    for (let s = 0; s < 4; s++) {
+      const sa = t * 1.3 + (s * Math.PI) / 2;
+      const sx = Math.cos(sa) * 44;
+      const sy = Math.sin(sa) * 44;
+      ctx.fillStyle = rainbow[s];
+      ctx.shadowColor = rainbow[s];
+      ctx.shadowBlur = 10;
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
   },
 
   renderRainbowReflections(ctx, state) {
