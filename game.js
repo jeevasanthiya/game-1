@@ -310,27 +310,41 @@ const LEVELS = [
   },
   {
     id: 6,
-    name: 'Starlight Abyss',
-    gridCols: 64,
-    gridRows: 40,
-    targetPercent: 80,
-    shardCount: 10,
-    hazards: { guardian: 3, stationary: 3, rotating: 2, pulsating: 2 },
-    shardSpeed: 184,
-    nodeCount: 7,
-    ambientChuteRate: 1.3,
+    name: 'Prism Convergence',
+    gridCols: 60,
+    gridRows: 38,
+    targetPercent: 70,
+    shardCount: 9,
+    hazards: { guardian: 3, stationary: 2, rotating: 2, pulsating: 2 },
+    shardSpeed: 204,
+    nodeCount: 3,
+    limitedPowerups: true,
+    ambientChuteRate: 1.32,
     requiresBalance: true,
-    balanceTolerance: 16,
-    objective: { type: 'arrays', minArrays: 3, label: 'Capture 80%, balance ±16%, & activate 3 Arrays' },
-    accentColor: '#34d399',
+    balanceTolerance: 13,
+    unstableChutes: true,
+    complexArrays: true,
+    resonantWavesAffectDrawing: true,
+    layout: 'prism_convergence',
+    objective: {
+      type: 'arrays',
+      minArrays: 4,
+      label: 'Capture 70%, tight balance (±13%), & align all 4 Complex Arrays'
+    },
+    accentColor: '#f472b6',
     environment: {
-      bgInner: '#134459',
-      bgMid: '#0e293d',
-      bgOuter: '#081626',
-      poolColors: ['rgba(52, 211, 153, 0.22)', 'rgba(56, 189, 248, 0.22)', 'rgba(167, 139, 250, 0.18)', 'rgba(253, 230, 138, 0.16)'],
-      unclaimedA: '#13334c',
-      unclaimedB: '#183d59',
-      crystalHues: ['#34d399', '#38bdf8', '#a78bfa', '#fde68a']
+      bgInner: '#2e1658',
+      bgMid: '#181340',
+      bgOuter: '#0a0824',
+      poolColors: [
+        'rgba(244, 114, 182, 0.25)',
+        'rgba(56, 189, 248, 0.24)',
+        'rgba(52, 211, 153, 0.22)',
+        'rgba(250, 204, 21, 0.22)'
+      ],
+      unclaimedA: '#16143b',
+      unclaimedB: '#1d194a',
+      crystalHues: ['#ff5ea8', '#38bdf8', '#34d399', '#fbbf24', '#c084fc']
     }
   },
   {
@@ -874,16 +888,16 @@ const LevelManager = {
     }
 
     let prebuiltInterior = 0;
-    if (level && level.layout === 'amethyst_labyrinth') {
-      const placeWall = (gx, gy) => {
-        if (gx <= 0 || gx >= CONFIG.GRID_COLS - 1 || gy <= 0 || gy >= CONFIG.GRID_ROWS - 1) return;
-        const idx = this.gridIndex(gx, gy);
-        if (state.grid[idx] !== CELL_TYPE.CAPTURED) {
-          state.grid[idx] = CELL_TYPE.CAPTURED;
-          prebuiltInterior++;
-        }
-      };
+    const placeWall = (gx, gy) => {
+      if (gx <= 0 || gx >= CONFIG.GRID_COLS - 1 || gy <= 0 || gy >= CONFIG.GRID_ROWS - 1) return;
+      const idx = this.gridIndex(gx, gy);
+      if (state.grid[idx] !== CELL_TYPE.CAPTURED) {
+        state.grid[idx] = CELL_TYPE.CAPTURED;
+        prebuiltInterior++;
+      }
+    };
 
+    if (level && level.layout === 'amethyst_labyrinth') {
       // Symmetric amethyst crystal maze ribs forming fair, navigable narrow paths
       for (let y = 4; y <= 10; y++) {
         placeWall(12, y);
@@ -906,6 +920,24 @@ const LevelManager = {
       }
       for (let x = 37; x <= 41; x++) {
         placeWall(x, 14);
+      }
+    } else if (level && level.layout === 'prism_convergence') {
+      // Advanced geometric diamond-lattice prism anchors across the 60x38 chamber
+      const midX = Math.floor(CONFIG.GRID_COLS / 2);
+      const midY = Math.floor(CONFIG.GRID_ROWS / 2);
+      // Four diagonal prism wing chevrons framing central convergence channels
+      for (let d = 3; d <= 7; d++) {
+        placeWall(midX - d, midY - (9 - d));
+        placeWall(midX + d, midY - (9 - d));
+        placeWall(midX - d, midY + (9 - d));
+        placeWall(midX + d, midY + (9 - d));
+      }
+      // Four outer quadrant prism anchor bars
+      for (let dx = -2; dx <= 2; dx++) {
+        placeWall(14 + dx, 9);
+        placeWall(CONFIG.GRID_COLS - 15 + dx, 9);
+        placeWall(14 + dx, CONFIG.GRID_ROWS - 10);
+        placeWall(CONFIG.GRID_COLS - 15 + dx, CONFIG.GRID_ROWS - 10);
       }
     }
 
@@ -984,7 +1016,9 @@ const LevelManager = {
     const midX = Math.floor(CONFIG.GRID_COLS / 2);
     const midY = Math.floor(CONFIG.GRID_ROWS / 2);
     const isComplex = Boolean(level && level.complexArrays);
-    const reqPct = isComplex ? Math.max(24, level.targetPercent - 11) : Math.max(20, level.targetPercent - 14);
+    const reqPct = isComplex
+      ? Math.max(24, level.targetPercent <= 50 ? level.targetPercent - 11 : level.targetPercent - 16)
+      : Math.max(20, level.targetPercent - 14);
 
     const defs = [
       {
@@ -1084,6 +1118,15 @@ const LevelManager = {
 
   spawnCrystalNodes(state, level) {
     state.crystalNodes = [];
+    if (level && level.limitedPowerups) {
+      const limitedPool = [COLLECTIBLE_TYPE.AMETHYST, COLLECTIBLE_TYPE.GOLDEN, COLLECTIBLE_TYPE.PRISM];
+      const total = Math.max(2, level.nodeCount);
+      for (let i = 0; i < total; i++) {
+        this.spawnSingleCollectible(state, limitedPool[i % limitedPool.length]);
+      }
+      return;
+    }
+
     const pool = [
       COLLECTIBLE_TYPE.GOLDEN,
       COLLECTIBLE_TYPE.PRISM,
@@ -1100,14 +1143,24 @@ const LevelManager = {
   },
 
   spawnSingleCollectible(state, forcedType = null) {
-    const types = [
-      COLLECTIBLE_TYPE.AMETHYST,
-      COLLECTIBLE_TYPE.AMETHYST,
-      COLLECTIBLE_TYPE.AZURE,
-      COLLECTIBLE_TYPE.EMERALD,
-      COLLECTIBLE_TYPE.GOLDEN,
-      COLLECTIBLE_TYPE.PRISM
-    ];
+    const level = LEVELS[state.currentLevelIndex];
+    const types = (level && level.limitedPowerups)
+      ? [
+          COLLECTIBLE_TYPE.AMETHYST,
+          COLLECTIBLE_TYPE.AMETHYST,
+          COLLECTIBLE_TYPE.AMETHYST,
+          COLLECTIBLE_TYPE.GOLDEN,
+          COLLECTIBLE_TYPE.AZURE,
+          COLLECTIBLE_TYPE.PRISM
+        ]
+      : [
+          COLLECTIBLE_TYPE.AMETHYST,
+          COLLECTIBLE_TYPE.AMETHYST,
+          COLLECTIBLE_TYPE.AZURE,
+          COLLECTIBLE_TYPE.EMERALD,
+          COLLECTIBLE_TYPE.GOLDEN,
+          COLLECTIBLE_TYPE.PRISM
+        ];
     const type = forcedType || types[Math.floor(Math.random() * types.length)];
     const marginX = 6;
     const marginY = 4;
@@ -1239,18 +1292,19 @@ const LevelManager = {
     const isEmerald = Boolean(level && level.layout === 'emerald_resonance');
     const isSapphire = Boolean(level && level.layout === 'sapphire_pressure');
     const isRuby = Boolean(level && level.layout === 'ruby_inferno');
-    const count = isRuby ? 72 : isSapphire ? 64 : isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
+    const isPrism = Boolean(level && level.layout === 'prism_convergence');
+    const count = isRuby ? 72 : isPrism ? 68 : isSapphire ? 64 : isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
     state.ambientMotes = [];
     for (let i = 0; i < count; i++) {
       state.ambientMotes.push({
         x: Math.random() * CONFIG.CANVAS_WIDTH,
         y: Math.random() * CONFIG.CANVAS_HEIGHT,
-        r: isSapphire ? 2.2 + Math.random() * 4.4 : (isEmerald || isRuby ? 1.3 : 1.0) + Math.random() * 2.3,
-        vx: (Math.random() - 0.5) * (isRuby ? 22 : isSapphire ? 10 : 14),
-        vy: isRuby ? -16 - Math.random() * 22 : isSapphire ? -14 - Math.random() * 20 : -6 - Math.random() * 12,
-        alpha: (isEmerald || isSapphire || isRuby ? 0.36 : 0.25) + Math.random() * 0.55,
+        r: isSapphire ? 2.2 + Math.random() * 4.4 : (isEmerald || isRuby || isPrism ? 1.3 : 1.0) + Math.random() * 2.3,
+        vx: (Math.random() - 0.5) * (isRuby ? 22 : isSapphire ? 10 : 16),
+        vy: isRuby ? -16 - Math.random() * 22 : isSapphire ? -14 - Math.random() * 20 : -6 - Math.random() * 14,
+        alpha: (isEmerald || isSapphire || isRuby || isPrism ? 0.36 : 0.25) + Math.random() * 0.55,
         phase: Math.random() * Math.PI * 2,
-        glow: (isEmerald || isRuby) && i % 2 === 0,
+        glow: (isEmerald || isRuby || isPrism) && i % 2 === 0,
         isBubble: isSapphire,
         isSpark: isRuby,
         hue: isRuby ? (i % 2 === 0 ? '#fbbf24' : '#fb923c') : hues[i % hues.length]
@@ -2157,10 +2211,13 @@ const UpdateSystem = {
       }
     }
 
-    // Periodically spawn a fresh collectible in remaining unclaimed territory
-    if (activeCount < 4 && state.capturedPercent < 88) {
+    // Periodically spawn a fresh collectible in remaining unclaimed territory (scarce on limitedPowerups stages)
+    const level = LEVELS[state.currentLevelIndex];
+    const maxNodes = level && level.limitedPowerups ? 2 : 4;
+    const respawnDelay = level && level.limitedPowerups ? 22 : 10;
+    if (activeCount < maxNodes && state.capturedPercent < 88) {
       state.collectibleRespawnTimer += dt;
-      if (state.collectibleRespawnTimer >= 10) {
+      if (state.collectibleRespawnTimer >= respawnDelay) {
         state.collectibleRespawnTimer = 0;
         LevelManager.spawnSingleCollectible(state);
       }
@@ -3154,21 +3211,24 @@ const RenderSystem = {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    // 1. Bright Colourful Geode Cave Backdrop + Animated Cave Wall Waves, Water Reflections & Orange Streams
+    // 1. Bright Colourful Geode Cave Backdrop + Reflections, Streams & Animated Cave Walls
     ctx.drawImage(this.caveCache, 0, 0);
     this.renderWaterReflections(ctx, state);
+    this.renderRainbowReflections(ctx, state);
     this.renderOrangeStreams(ctx, state);
     this.renderAnimatedCaveWalls(ctx, state);
 
-    // 2. Ambient floating bubbles/sparks/motes, crystal plants, sapphire & ruby formations & rim crystals
+    // 2. Ambient floating particles, crystal plants, sapphire, ruby & rotating prism structures
     this.renderAmbientMotes(ctx, state);
     this.renderCrystalPlants(ctx, state);
     this.renderSapphireFormations(ctx, state);
     this.renderRubyFormations(ctx, state);
+    this.renderRotatingPrisms(ctx, state);
     this.renderFloatingCaveCrystals(ctx, state);
 
     // 3. Territory Grid (Uncaptured, Captured Colourful Tiles, Safe Perimeter, Sealed Boundaries)
     ctx.drawImage(this.territoryCache, CONFIG.ARENA_X, CONFIG.ARENA_Y);
+    this.renderPrismBeams(ctx, state);
     this.renderPressureZones(ctx, state);
     this.renderMagicalEnergyRings(ctx, state);
     this.renderCaptureFlashes(ctx, state);
@@ -3386,6 +3446,134 @@ const RenderSystem = {
       }
       ctx.restore();
     }
+  },
+
+  renderRainbowReflections(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'prism_convergence') return;
+
+    const t = state.elapsedTime;
+    const w = CONFIG.CANVAS_WIDTH;
+    const h = CONFIG.CANVAS_HEIGHT;
+    const spectrum = ['#ff5ea8', '#fbbf24', '#34d399', '#38bdf8', '#c084fc'];
+
+    ctx.save();
+    for (let i = 0; i < spectrum.length; i++) {
+      const sway = Math.sin(t * 0.65 + i * 1.1) * 65;
+      const xBand = 120 + i * 215 + sway;
+      const grad = ctx.createLinearGradient(xBand, 0, xBand + 140, h);
+      grad.addColorStop(0, 'rgba(255,255,255,0)');
+      grad.addColorStop(0.5, spectrum[i]);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.globalAlpha = 0.11;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(xBand, 0);
+      ctx.lineTo(xBand + 85, 0);
+      ctx.lineTo(xBand + 210, h);
+      ctx.lineTo(xBand + 105, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  },
+
+  renderRotatingPrisms(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'prism_convergence') return;
+
+    const t = state.elapsedTime;
+    const nodes = [
+      { x: 168, y: 32, r: 17, speed: 0.9 },
+      { x: CONFIG.CANVAS_WIDTH - 168, y: 32, r: 17, speed: -0.9 },
+      { x: 168, y: CONFIG.CANVAS_HEIGHT - 32, r: 17, speed: -0.9 },
+      { x: CONFIG.CANVAS_WIDTH - 168, y: CONFIG.CANVAS_HEIGHT - 32, r: 17, speed: 0.9 },
+      { x: CONFIG.CANVAS_WIDTH * 0.5, y: 26, r: 15, speed: 1.25 },
+      { x: CONFIG.CANVAS_WIDTH * 0.5, y: CONFIG.CANVAS_HEIGHT - 26, r: 15, speed: -1.25 }
+    ];
+    const hues = ['#ff5ea8', '#38bdf8', '#34d399', '#fbbf24', '#c084fc'];
+
+    for (let i = 0; i < nodes.length; i++) {
+      const p = nodes[i];
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(t * p.speed + i);
+      ctx.shadowColor = hues[i % hues.length];
+      ctx.shadowBlur = 16;
+
+      // 6 rainbow crystalline prism facets
+      for (let f = 0; f < 6; f++) {
+        const a0 = (f * Math.PI) / 3;
+        const a1 = a0 + Math.PI / 3;
+        ctx.fillStyle = hues[(f + i) % hues.length];
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a0) * p.r, Math.sin(a0) * p.r);
+        ctx.lineTo(Math.cos(a1) * p.r, Math.sin(a1) * p.r);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Inner counter-rotating prism triangle core
+      ctx.rotate(-t * p.speed * 2.1);
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let v = 0; v < 3; v++) {
+        const a = (v * Math.PI * 2) / 3;
+        const rx = Math.cos(a) * p.r * 0.65;
+        const ry = Math.sin(a) * p.r * 0.65;
+        if (v === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
+  },
+
+  renderPrismBeams(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'prism_convergence') return;
+
+    const t = state.elapsedTime;
+    const cx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+    const cy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
+    const beams = [
+      { x1: CONFIG.ARENA_X, y1: CONFIG.ARENA_Y, x2: cx, y2: cy, color: '#38bdf8' },
+      { x1: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH, y1: CONFIG.ARENA_Y, x2: cx, y2: cy, color: '#ff5ea8' },
+      { x1: CONFIG.ARENA_X, y1: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT, x2: cx, y2: cy, color: '#34d399' },
+      { x1: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH, y1: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT, x2: cx, y2: cy, color: '#fbbf24' },
+      { x1: CONFIG.ARENA_X + 20, y1: cy, x2: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - 20, y2: cy, color: '#c084fc' }
+    ];
+
+    ctx.save();
+    for (let i = 0; i < beams.length; i++) {
+      const b = beams[i];
+      const pulse = 0.22 + 0.14 * Math.sin(t * 3.1 + i * 1.2);
+      ctx.strokeStyle = b.color;
+      ctx.shadowColor = b.color;
+      ctx.shadowBlur = 12;
+      ctx.globalAlpha = pulse;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+
+      // Photon pulse bead gliding along beam
+      const prog = ((t * 0.45) + i * 0.2) % 1;
+      const px = b.x1 + (b.x2 - b.x1) * prog;
+      const py = b.y1 + (b.y2 - b.y1) * prog;
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   },
 
   renderOrangeStreams(ctx, state) {
