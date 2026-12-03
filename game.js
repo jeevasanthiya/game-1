@@ -142,58 +142,183 @@ const PALETTE = {
   shardViolet: '#c084fc'
 };
 
+const STORAGE_KEY_UNLOCKED = 'crystal_hollow_unlocked_level';
+
 const LEVELS = [
   {
     id: 1,
     name: 'Amethyst Threshold',
-    targetPercent: 72,
-    shardCount: 6,
-    hazards: { guardian: 2, stationary: 2, rotating: 1, pulsating: 1 },
-    shardSpeed: 128,
-    nodeCount: 4,
-    ambientChuteRate: 0.7,
+    gridCols: 44,
+    gridRows: 28,
+    targetPercent: 68,
+    shardCount: 5,
+    hazards: { guardian: 2, stationary: 1, rotating: 1, pulsating: 1 },
+    shardSpeed: 122,
+    nodeCount: 5,
+    ambientChuteRate: 0.65,
     requiresBalance: false,
-    balanceTolerance: 34,
-    accentColor: '#9d5cff'
+    balanceTolerance: 36,
+    objective: { type: 'territory', label: 'Capture 68% of the crystal cavern' },
+    accentColor: '#a855f7',
+    environment: {
+      bgInner: '#2a2468',
+      bgMid: '#1a1848',
+      bgOuter: '#110f32',
+      poolColors: ['rgba(168, 85, 247, 0.22)', 'rgba(0, 212, 255, 0.20)', 'rgba(56, 242, 216, 0.16)', 'rgba(255, 209, 102, 0.16)'],
+      unclaimedA: '#1d2254',
+      unclaimedB: '#232963',
+      crystalHues: ['#a855f7', '#00d4ff', '#38f2d8', '#ffd166']
+    }
   },
   {
     id: 2,
-    name: 'Resonance Chamber',
-    targetPercent: 75,
-    shardCount: 7,
-    hazards: { guardian: 2, stationary: 2, rotating: 2, pulsating: 1 },
-    shardSpeed: 150,
+    name: 'Turquoise Aqueduct',
+    gridCols: 48,
+    gridRows: 30,
+    targetPercent: 72,
+    shardCount: 6,
+    hazards: { guardian: 2, stationary: 2, rotating: 1, pulsating: 1 },
+    shardSpeed: 138,
     nodeCount: 5,
-    ambientChuteRate: 0.9,
+    ambientChuteRate: 0.8,
     requiresBalance: true,
-    balanceTolerance: 26,
-    accentColor: '#38f2d8'
+    balanceTolerance: 28,
+    objective: { type: 'balanced', label: 'Capture 72% with Azure & Ember balanced' },
+    accentColor: '#38f2d8',
+    environment: {
+      bgInner: '#16466b',
+      bgMid: '#122f52',
+      bgOuter: '#0b1c36',
+      poolColors: ['rgba(6, 214, 160, 0.22)', 'rgba(56, 189, 248, 0.22)', 'rgba(114, 239, 221, 0.18)', 'rgba(255, 183, 3, 0.14)'],
+      unclaimedA: '#153859',
+      unclaimedB: '#1a4266',
+      crystalHues: ['#06d6a0', '#00d4ff', '#72efdd', '#38bdf8']
+    }
   },
   {
     id: 3,
-    name: 'Twin Chute Core',
-    targetPercent: 78,
-    shardCount: 9,
-    hazards: { guardian: 3, stationary: 2, rotating: 2, pulsating: 2 },
-    shardSpeed: 168,
+    name: 'Coral Geode Forge',
+    gridCols: 52,
+    gridRows: 32,
+    targetPercent: 74,
+    shardCount: 7,
+    hazards: { guardian: 2, stationary: 2, rotating: 2, pulsating: 1 },
+    shardSpeed: 150,
     nodeCount: 6,
-    ambientChuteRate: 1.15,
+    ambientChuteRate: 0.95,
     requiresBalance: true,
     balanceTolerance: 24,
-    accentColor: '#ff5ea8'
+    objective: { type: 'arrays', minArrays: 2, label: 'Capture 74%, balance chutes, & activate 2 Arrays' },
+    accentColor: '#ff5ea8',
+    environment: {
+      bgInner: '#521f50',
+      bgMid: '#33143d',
+      bgOuter: '#1d0d2b',
+      poolColors: ['rgba(255, 79, 163, 0.22)', 'rgba(255, 183, 3, 0.20)', 'rgba(192, 132, 252, 0.18)', 'rgba(56, 242, 216, 0.14)'],
+      unclaimedA: '#3b1c4a',
+      unclaimedB: '#462256',
+      crystalHues: ['#ff4fa3', '#ffb703', '#fb7185', '#c084fc']
+    }
   },
   {
     id: 4,
-    name: 'Prism Abyss',
+    name: 'Twin Chute Sanctuary',
+    gridCols: 56,
+    gridRows: 36,
+    targetPercent: 76,
+    shardCount: 8,
+    hazards: { guardian: 3, stationary: 2, rotating: 2, pulsating: 1 },
+    shardSpeed: 162,
+    nodeCount: 6,
+    ambientChuteRate: 1.05,
+    requiresBalance: true,
+    balanceTolerance: 22,
+    objective: { type: 'collect', minCollected: 4, label: 'Capture 76%, balance chutes, & collect 4 Crystals' },
+    accentColor: '#38bdf8',
+    environment: {
+      bgInner: '#1f3e7a',
+      bgMid: '#162959',
+      bgOuter: '#0e193b',
+      poolColors: ['rgba(0, 212, 255, 0.22)', 'rgba(255, 209, 102, 0.20)', 'rgba(56, 242, 216, 0.18)', 'rgba(217, 70, 239, 0.16)'],
+      unclaimedA: '#1b3166',
+      unclaimedB: '#213a75',
+      crystalHues: ['#00d4ff', '#ffd166', '#38f2d8', '#f59e0b']
+    }
+  },
+  {
+    id: 5,
+    name: 'Obsidian Prism Vault',
+    gridCols: 60,
+    gridRows: 38,
+    targetPercent: 78,
+    shardCount: 9,
+    hazards: { guardian: 2, stationary: 3, rotating: 2, pulsating: 2 },
+    shardSpeed: 172,
+    nodeCount: 6,
+    ambientChuteRate: 1.18,
+    requiresBalance: true,
+    balanceTolerance: 18,
+    objective: { type: 'seal_hazards', minSealed: 2, label: 'Capture 78%, balance chutes, & seal 2 Shards' },
+    accentColor: '#d946ef',
+    environment: {
+      bgInner: '#291c66',
+      bgMid: '#161242',
+      bgOuter: '#0a0926',
+      poolColors: ['rgba(217, 70, 239, 0.24)', 'rgba(139, 92, 246, 0.22)', 'rgba(56, 242, 216, 0.16)', 'rgba(244, 114, 182, 0.16)'],
+      unclaimedA: '#191a4a',
+      unclaimedB: '#202159',
+      crystalHues: ['#d946ef', '#8b5cf6', '#38f2d8', '#f472b6']
+    }
+  },
+  {
+    id: 6,
+    name: 'Starlight Abyss',
+    gridCols: 64,
+    gridRows: 40,
     targetPercent: 80,
     shardCount: 10,
     hazards: { guardian: 3, stationary: 3, rotating: 2, pulsating: 2 },
     shardSpeed: 184,
     nodeCount: 7,
-    ambientChuteRate: 1.35,
+    ambientChuteRate: 1.3,
     requiresBalance: true,
-    balanceTolerance: 22,
-    accentColor: '#ffd166'
+    balanceTolerance: 16,
+    objective: { type: 'arrays', minArrays: 3, label: 'Capture 80%, balance ±16%, & activate 3 Arrays' },
+    accentColor: '#34d399',
+    environment: {
+      bgInner: '#134459',
+      bgMid: '#0e293d',
+      bgOuter: '#081626',
+      poolColors: ['rgba(52, 211, 153, 0.22)', 'rgba(56, 189, 248, 0.22)', 'rgba(167, 139, 250, 0.18)', 'rgba(253, 230, 138, 0.16)'],
+      unclaimedA: '#13334c',
+      unclaimedB: '#183d59',
+      crystalHues: ['#34d399', '#38bdf8', '#a78bfa', '#fde68a']
+    }
+  },
+  {
+    id: 7,
+    name: 'Crown of the Hollow',
+    gridCols: 68,
+    gridRows: 42,
+    targetPercent: 84,
+    shardCount: 11,
+    hazards: { guardian: 3, stationary: 3, rotating: 3, pulsating: 2 },
+    shardSpeed: 196,
+    nodeCount: 7,
+    ambientChuteRate: 1.45,
+    requiresBalance: true,
+    balanceTolerance: 14,
+    objective: { type: 'arrays', minArrays: 4, label: 'Capture 84%, balance ±14%, & activate all 4 Arrays' },
+    accentColor: '#ffd166',
+    environment: {
+      bgInner: '#3f2075',
+      bgMid: '#241752',
+      bgOuter: '#130c33',
+      poolColors: ['rgba(255, 209, 102, 0.22)', 'rgba(255, 79, 163, 0.22)', 'rgba(56, 242, 216, 0.20)', 'rgba(192, 132, 252, 0.20)'],
+      unclaimedA: '#271e5c',
+      unclaimedB: '#2f246b',
+      crystalHues: ['#ffd166', '#ff4fa3', '#38f2d8', '#c084fc']
+    }
   }
 ];
 
@@ -303,6 +428,7 @@ const AudioSystem = {
 function createGameState() {
   return {
     phase: GAME_STATES.MENU,
+    unlockedMaxLevel: 1,
     selectedLevelIndex: 0,
     currentLevelIndex: 0,
     score: 0,
@@ -311,6 +437,10 @@ function createGameState() {
     totalInteriorCells: (CONFIG.GRID_COLS - 2) * (CONFIG.GRID_ROWS - 2),
     capturedPercent: 0,
     bestPercentThisRun: 0,
+    levelStats: {
+      collectedCount: 0,
+      sealedHazardsCount: 0
+    },
     grid: new Uint8Array(CONFIG.GRID_COLS * CONFIG.GRID_ROWS),
     trailCells: [],
     player: {
@@ -358,6 +488,7 @@ function createGameState() {
     shakeIntensity: 0,
     elapsedTime: 0,
     dirtyTerritory: true,
+    dirtyEnvironment: true,
     settings: {
       fxHigh: true,
       screenShake: true,
