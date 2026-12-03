@@ -205,27 +205,35 @@ const LEVELS = [
   },
   {
     id: 3,
-    name: 'Coral Geode Forge',
-    gridCols: 52,
+    name: 'Emerald Resonance',
+    gridCols: 50,
     gridRows: 32,
-    targetPercent: 74,
+    targetPercent: 45,
     shardCount: 7,
-    hazards: { guardian: 2, stationary: 2, rotating: 2, pulsating: 1 },
-    shardSpeed: 150,
+    hazards: { guardian: 1, stationary: 1, rotating: 1, pulsating: 4 },
+    shardSpeed: 138,
     nodeCount: 6,
-    ambientChuteRate: 0.95,
+    ambientChuteRate: 0.85,
     requiresBalance: true,
     balanceTolerance: 24,
-    objective: { type: 'arrays', minArrays: 2, label: 'Capture 74%, balance chutes, & activate 2 Arrays' },
-    accentColor: '#ff5ea8',
+    layout: 'emerald_resonance',
+    resonantWavesAffectDrawing: true,
+    complexArrays: true,
+    objective: { type: 'arrays', minArrays: 3, label: 'Capture 45%, balance chutes, & align 3 Complex Arrays' },
+    accentColor: '#10e89b',
     environment: {
-      bgInner: '#521f50',
-      bgMid: '#33143d',
-      bgOuter: '#1d0d2b',
-      poolColors: ['rgba(255, 79, 163, 0.22)', 'rgba(255, 183, 3, 0.20)', 'rgba(192, 132, 252, 0.18)', 'rgba(56, 242, 216, 0.14)'],
-      unclaimedA: '#3b1c4a',
-      unclaimedB: '#462256',
-      crystalHues: ['#ff4fa3', '#ffb703', '#fb7185', '#c084fc']
+      bgInner: '#0e4f47',
+      bgMid: '#093435',
+      bgOuter: '#061d24',
+      poolColors: [
+        'rgba(16, 232, 155, 0.25)',
+        'rgba(45, 212, 191, 0.22)',
+        'rgba(52, 211, 153, 0.20)',
+        'rgba(6, 182, 212, 0.16)'
+      ],
+      unclaimedA: '#0b2e33',
+      unclaimedB: '#0f3a3e',
+      crystalHues: ['#10e89b', '#2dd4bf', '#34d399', '#22d3ee']
     }
   },
   {
@@ -479,7 +487,8 @@ function createGameState() {
       wakePoints: [],
       invulnTimer: 0,
       azureSpeedTimer: 0,
-      prismShieldTimer: 0
+      prismShieldTimer: 0,
+      waveDampenTimer: 0
     },
     collectibleRespawnTimer: 0,
     chutes: {
@@ -892,7 +901,8 @@ const LevelManager = {
       wakePoints: [],
       invulnTimer: 0,
       azureSpeedTimer: 0,
-      prismShieldTimer: 0
+      prismShieldTimer: 0,
+      waveDampenTimer: 0
     });
     state.collectibleRespawnTimer = 0;
   },
@@ -900,7 +910,8 @@ const LevelManager = {
   initPlanimeterArrays(state, level) {
     const midX = Math.floor(CONFIG.GRID_COLS / 2);
     const midY = Math.floor(CONFIG.GRID_ROWS / 2);
-    const reqPct = Math.max(20, level.targetPercent - 14);
+    const isComplex = Boolean(level && level.complexArrays);
+    const reqPct = isComplex ? Math.max(24, level.targetPercent - 11) : Math.max(20, level.targetPercent - 14);
 
     const defs = [
       {
@@ -949,7 +960,7 @@ const LevelManager = {
       }
     ];
 
-    state.planimeterArrays = defs.map((d) => {
+    state.planimeterArrays = defs.map((d, idx) => {
       const totalCells = (d.x2 - d.x1 + 1) * (d.y2 - d.y1 + 1);
       return {
         ...d,
@@ -959,6 +970,8 @@ const LevelManager = {
         capturedCells: 0,
         currentPct: 0,
         requiredPct: reqPct,
+        isComplex,
+        harmonicPhase: idx * Math.PI * 0.5,
         activated: false,
         animTimer: 0,
         spinAngle: Math.random() * Math.PI * 2
@@ -1077,8 +1090,36 @@ const LevelManager = {
     state.shards = [];
     const cfg = level.hazards || { guardian: level.shardCount, stationary: 0, rotating: 0, pulsating: 0 };
 
+    const isEmeraldResonance = Boolean(level && level.layout === 'emerald_resonance');
+    const resonanceAnchors = [
+      { x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.27, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.30, beat: 0 },
+      { x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.73, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.70, beat: 0 },
+      { x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.73, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.30, beat: 1 },
+      { x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.27, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.70, beat: 1 }
+    ];
+    let pulsatingIdx = 0;
+
     const createHazard = (type, index) => {
-      const pos = this.pickHazardPosition(state.shards, type === HAZARD_TYPE.GUARDIAN ? 95 : 88, state);
+      let pos;
+      let startPhase = HAZARD_PHASE.WARNING;
+      let startTimer;
+
+      if (isEmeraldResonance && type === HAZARD_TYPE.PULSATING) {
+        const anchor = resonanceAnchors[pulsatingIdx % resonanceAnchors.length];
+        pos = { x: anchor.x, y: anchor.y };
+        // Alternating Beat A / Beat B creates an observable, rhythmic pattern
+        if (anchor.beat === 0) {
+          startPhase = HAZARD_PHASE.WARNING;
+          startTimer = 1.45;
+        } else {
+          startPhase = HAZARD_PHASE.DORMANT;
+          startTimer = 2.6;
+        }
+        pulsatingIdx++;
+      } else {
+        pos = this.pickHazardPosition(state.shards, type === HAZARD_TYPE.GUARDIAN ? 95 : 88, state);
+      }
+
       const angle = Math.PI * 0.25 + (index * Math.PI) / 2 + (Math.random() - 0.5) * 0.45;
       const speed = level.shardSpeed * (0.92 + Math.random() * 0.16);
       const phaseOffset = (index * 0.65) % 1.8;
@@ -1095,11 +1136,16 @@ const LevelManager = {
         bladeLength: 34,
         angle: Math.random() * Math.PI * 2,
         spinSpeed: (index % 2 === 0 ? 1 : -1) * (type === HAZARD_TYPE.ROTATING ? 2.4 : 1.9),
-        phase: HAZARD_PHASE.WARNING,
-        phaseTimer: type === HAZARD_TYPE.GUARDIAN ? 1.4 : 0.6 + phaseOffset,
-        warningDuration: 1.35,
-        activeDuration: type === HAZARD_TYPE.STATIONARY ? 2.3 : type === HAZARD_TYPE.ROTATING ? 2.5 : 2.2,
-        dormantDuration: 1.7,
+        phase: startPhase,
+        phaseTimer:
+          startTimer !== undefined
+            ? startTimer
+            : type === HAZARD_TYPE.GUARDIAN
+              ? 1.4
+              : 0.6 + phaseOffset,
+        warningDuration: isEmeraldResonance && type === HAZARD_TYPE.PULSATING ? 1.45 : 1.35,
+        activeDuration: type === HAZARD_TYPE.STATIONARY ? 2.3 : type === HAZARD_TYPE.ROTATING ? 2.5 : 2.1,
+        dormantDuration: isEmeraldResonance && type === HAZARD_TYPE.PULSATING ? 2.2 : 1.7,
         vibration: 0,
         waves: [],
         waveSpawnTimer: 0,
@@ -1117,16 +1163,19 @@ const LevelManager = {
   initAmbientMotes(state) {
     const level = LEVELS[state.currentLevelIndex];
     const hues = (level && level.environment && level.environment.crystalHues) || ['#5ef7e2', '#b78cff'];
-    const count = level && level.isTutorial ? 56 : 42;
+    const isEmerald = Boolean(level && level.layout === 'emerald_resonance');
+    const count = isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
     state.ambientMotes = [];
     for (let i = 0; i < count; i++) {
       state.ambientMotes.push({
         x: Math.random() * CONFIG.CANVAS_WIDTH,
         y: Math.random() * CONFIG.CANVAS_HEIGHT,
-        r: 1.0 + Math.random() * 2.1,
+        r: (isEmerald ? 1.3 : 1.0) + Math.random() * 2.3,
         vx: (Math.random() - 0.5) * 14,
         vy: -6 - Math.random() * 12,
-        alpha: 0.25 + Math.random() * 0.55,
+        alpha: (isEmerald ? 0.34 : 0.25) + Math.random() * 0.55,
+        phase: Math.random() * Math.PI * 2,
+        glow: isEmerald && i % 2 === 0,
         hue: hues[i % hues.length]
       });
     }
@@ -1310,7 +1359,7 @@ const CollisionSystem = {
       if (shard.type === HAZARD_TYPE.PULSATING && shard.waves.length > 0) {
         for (let w = 0; w < shard.waves.length; w++) {
           const wave = shard.waves[w];
-          if (wave.alpha < 0.35) continue;
+          if (wave.alpha < 0.35 || (wave.affectsDrawing && wave.r > 58)) continue;
 
           const distPlayer = Math.hypot(shard.x - player.px, shard.y - player.py);
           if (Math.abs(distPlayer - wave.r) < 6.5) {
@@ -1374,6 +1423,9 @@ const UpdateSystem = {
     }
     if (state.player.prismShieldTimer > 0) {
       state.player.prismShieldTimer = Math.max(0, state.player.prismShieldTimer - dt);
+    }
+    if (state.player.waveDampenTimer > 0) {
+      state.player.waveDampenTimer = Math.max(0, state.player.waveDampenTimer - dt);
     }
 
     this.updatePlayerWheel(state, dt, dom);
@@ -1460,7 +1512,8 @@ const UpdateSystem = {
     }
 
     const speedBoost = player.azureSpeedTimer > 0 ? 1.4 : 1.0;
-    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * state.settings.speedMultiplier * speedBoost * dt;
+    const waveDrag = player.waveDampenTimer > 0 ? 0.52 : 1.0;
+    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * state.settings.speedMultiplier * speedBoost * waveDrag * dt;
 
     while (player.moveProgress >= 1) {
       const prevGx = player.gx;
@@ -2060,6 +2113,8 @@ const UpdateSystem = {
   },
 
   updateShards(state, dt) {
+    const level = LEVELS[state.currentLevelIndex];
+    const isResonantWaveLevel = Boolean(level && level.resonantWavesAffectDrawing);
     const slowFactor = 1 - state.activeArrayCount * 0.06;
     for (let i = 0; i < state.shards.length; i++) {
       const shard = state.shards[i];
@@ -2110,7 +2165,14 @@ const UpdateSystem = {
             shard.phaseTimer = shard.activeDuration;
             shard.waveSpawnTimer = 0;
             if (shard.type === HAZARD_TYPE.PULSATING) {
-              shard.waves.push({ r: shard.radius, maxR: 76, alpha: 0.92, speed: 58 });
+              shard.waves.push({
+                r: shard.radius,
+                maxR: isResonantWaveLevel ? 172 : 76,
+                alpha: 0.94,
+                speed: isResonantWaveLevel ? 68 : 58,
+                affectsDrawing: isResonantWaveLevel,
+                hitPlayer: false
+              });
             }
           }
         } else {
@@ -2119,9 +2181,16 @@ const UpdateSystem = {
           shard.angle += shard.spinSpeed * (shard.type === HAZARD_TYPE.ROTATING ? 1.9 : 1.1) * dt;
           if (shard.type === HAZARD_TYPE.PULSATING) {
             shard.waveSpawnTimer += dt;
-            if (shard.waveSpawnTimer >= 0.9) {
+            if (shard.waveSpawnTimer >= (isResonantWaveLevel ? 0.95 : 0.9)) {
               shard.waveSpawnTimer = 0;
-              shard.waves.push({ r: shard.radius, maxR: 76, alpha: 0.92, speed: 58 });
+              shard.waves.push({
+                r: shard.radius,
+                maxR: isResonantWaveLevel ? 172 : 76,
+                alpha: 0.94,
+                speed: isResonantWaveLevel ? 68 : 58,
+                affectsDrawing: isResonantWaveLevel,
+                hitPlayer: false
+              });
             }
           }
           if (shard.phaseTimer <= 0) {
@@ -2132,11 +2201,31 @@ const UpdateSystem = {
         }
       }
 
-      // Advance animated energy waves
+      // Advance animated energy waves & apply Emerald Resonance drawing interference
       for (let w = shard.waves.length - 1; w >= 0; w--) {
         const wave = shard.waves[w];
         wave.r += wave.speed * dt;
         wave.alpha = Math.max(0, 1 - (wave.r - shard.radius) / (wave.maxR - shard.radius));
+
+        if (
+          wave.affectsDrawing &&
+          !wave.hitPlayer &&
+          wave.alpha > 0.16 &&
+          state.player.prismShieldTimer <= 0 &&
+          state.player.invulnTimer <= 0
+        ) {
+          const distP = Math.hypot(shard.x - state.player.px, shard.y - state.player.py);
+          if (Math.abs(distP - wave.r) < 10) {
+            wave.hitPlayer = true;
+            state.player.waveDampenTimer = 1.65;
+            AudioSystem.playTone(392, 0.18, 'sine', 0.04, 294);
+            this.spawnColourfulCrystalBurst(state, state.player.px, state.player.py, 7);
+            if (state.player.isTrailing) {
+              this.spawnFloatingText(state, state.player.px, state.player.py - 18, 'RESONANCE WAVE! (-48% DRAW SPD)', '#34d399');
+            }
+          }
+        }
+
         if (wave.r >= wave.maxR || wave.alpha <= 0.02) {
           shard.waves.splice(w, 1);
         }
@@ -2418,9 +2507,12 @@ const UpdateSystem = {
   },
 
   updateAmbientMotes(state, dt) {
+    const level = LEVELS[state.currentLevelIndex];
+    const sway = level && level.layout === 'emerald_resonance';
     for (let i = 0; i < state.ambientMotes.length; i++) {
       const m = state.ambientMotes[i];
-      m.x += m.vx * dt;
+      const driftX = sway ? Math.sin(state.elapsedTime * 1.6 + (m.phase || 0)) * 12 : 0;
+      m.x += (m.vx + driftX) * dt;
       m.y += m.vy * dt;
       if (m.y < -8) m.y = CONFIG.CANVAS_HEIGHT + 8;
       if (m.x < -8) m.x = CONFIG.CANVAS_WIDTH + 8;
@@ -2873,12 +2965,14 @@ const RenderSystem = {
     ctx.drawImage(this.caveCache, 0, 0);
     this.renderAnimatedCaveWalls(ctx, state);
 
-    // 2. Ambient floating bioluminescent motes & gentle rim rotating amethyst/cave crystals
+    // 2. Ambient floating bioluminescent motes, glowing crystal plants & gentle rim crystals
     this.renderAmbientMotes(ctx, state);
+    this.renderCrystalPlants(ctx, state);
     this.renderFloatingCaveCrystals(ctx, state);
 
     // 3. Territory Grid (Uncaptured, Captured Colourful Tiles, Safe Perimeter, Sealed Boundaries)
     ctx.drawImage(this.territoryCache, CONFIG.ARENA_X, CONFIG.ARENA_Y);
+    this.renderMagicalEnergyRings(ctx, state);
     this.renderCaptureFlashes(ctx, state);
 
     // 4. Dangerous Area Warnings (Shard danger zones & Surge Chute intake warning)
@@ -2908,9 +3002,10 @@ const RenderSystem = {
     // 11. Player Glowing Circular Boundary Wheel
     this.renderBoundaryWheel(ctx, state);
 
-    // 12. Crystal Expansion Waves, Particles, Floating Popups & Level 1 Tutorial
+    // 12. Crystal Expansion Waves, Particles, Floating Popups, Level 1 Tutorial & Timing Guide
     this.renderCrystalExpansions(ctx, state);
     this.renderParticlesAndPopups(ctx, state);
+    this.renderResonanceTimingGuide(ctx, state);
     this.renderTutorialPrompt(ctx, state);
 
     ctx.restore();
@@ -3092,6 +3187,126 @@ const RenderSystem = {
       }
       ctx.restore();
     }
+  },
+
+  renderCrystalPlants(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'emerald_resonance') return;
+
+    const plants = [
+      { x: 162, y: CONFIG.ARENA_Y + 4, swayDir: 1, flipY: 1, scale: 0.95, hue: '#10e89b' },
+      { x: 310, y: CONFIG.ARENA_Y - 2, swayDir: 1, flipY: 1, scale: 0.78, hue: '#2dd4bf' },
+      { x: 890, y: CONFIG.ARENA_Y - 2, swayDir: -1, flipY: 1, scale: 0.78, hue: '#34d399' },
+      { x: 1038, y: CONFIG.ARENA_Y + 4, swayDir: -1, flipY: 1, scale: 0.95, hue: '#22d3ee' },
+      { x: 162, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT - 4, swayDir: 1, flipY: -1, scale: 1.0, hue: '#34d399' },
+      { x: 325, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 2, swayDir: 1, flipY: -1, scale: 0.82, hue: '#10e89b' },
+      { x: 875, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 2, swayDir: -1, flipY: -1, scale: 0.82, hue: '#2dd4bf' },
+      { x: 1038, y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT - 4, swayDir: -1, flipY: -1, scale: 1.0, hue: '#10e89b' }
+    ];
+
+    const t = state.elapsedTime;
+    for (let i = 0; i < plants.length; i++) {
+      const pl = plants[i];
+      const sway = Math.sin(t * 1.8 + i * 0.9) * 0.14 * pl.swayDir;
+      ctx.save();
+      ctx.translate(pl.x, pl.y);
+      ctx.scale(pl.scale, pl.scale * pl.flipY);
+      ctx.rotate(sway);
+      ctx.shadowColor = pl.hue;
+      ctx.shadowBlur = 14;
+
+      // Three luminous emerald crystal fronds per cluster
+      const fronds = [-0.46, 0, 0.44];
+      for (let f = 0; f < fronds.length; f++) {
+        ctx.save();
+        ctx.rotate(fronds[f]);
+        const len = f === 1 ? 26 : 19;
+        ctx.fillStyle = f === 1 ? pl.hue : '#2dd4bf';
+        ctx.globalAlpha = f === 1 ? 0.86 : 0.72;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-4.2, -len * 0.55);
+        ctx.lineTo(0, -len);
+        ctx.lineTo(4.2, -len * 0.55);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing frond tip spore
+        ctx.fillStyle = '#d1fae5';
+        ctx.beginPath();
+        ctx.arc(0, -len - 2, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+  },
+
+  renderMagicalEnergyRings(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'emerald_resonance') return;
+
+    const cx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+    const cy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
+    const t = state.elapsedTime;
+
+    ctx.save();
+    for (let ring = 0; ring < 3; ring++) {
+      const progress = ((t * 0.32) + ring / 3) % 1;
+      const radius = 55 + progress * 240;
+      const alpha = (1 - progress) * 0.24;
+      ctx.strokeStyle = ring % 2 === 0 ? '#10e89b' : '#2dd4bf';
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, radius * 1.45, radius * 0.9, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  },
+
+  renderResonanceTimingGuide(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || !level.resonantWavesAffectDrawing || state.phase !== GAME_STATES.PLAYING || state.completingTimer > 0) {
+      return;
+    }
+
+    const pulsars = state.shards.filter((s) => !s.neutralized && s.type === HAZARD_TYPE.PULSATING);
+    if (pulsars.length === 0) return;
+
+    const activeCount = pulsars.filter((s) => s.phase === HAZARD_PHASE.ACTIVE).length;
+    const warnCount = pulsars.filter((s) => s.phase === HAZARD_PHASE.WARNING).length;
+    const cx = CONFIG.CANVAS_WIDTH * 0.5;
+    const py = CONFIG.ARENA_Y + 24;
+
+    let label = 'SAFE RESONANCE WINDOW — DRAW NOW';
+    let stroke = '#34d399';
+    let bg = 'rgba(7, 46, 40, 0.86)';
+    if (activeCount > 0) {
+      label = `PULSE SURGE (${activeCount} ACTIVE) — OBSERVE & TIME BOUNDARY`;
+      stroke = '#2dd4bf';
+      bg = 'rgba(10, 42, 54, 0.9)';
+    } else if (warnCount > 0) {
+      label = `RESONANCE CHARGING (${warnCount}) — PREPARE TO PAUSE`;
+      stroke = '#fbbf24';
+      bg = 'rgba(46, 36, 14, 0.88)';
+    }
+
+    ctx.save();
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.4;
+    this.drawRoundedTilePath(ctx, cx - 220, py - 12, 440, 22, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#e6fff7';
+    ctx.font = '700 10.5px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx, py + 2.5);
+    ctx.restore();
   },
 
   renderTutorialPrompt(ctx, state) {
@@ -3337,6 +3552,21 @@ const RenderSystem = {
     ctx.moveTo(CONFIG.ARENA_X + 16, midY);
     ctx.lineTo(CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - 16, midY);
     ctx.stroke();
+
+    const level = LEVELS[state.currentLevelIndex];
+    if (level && level.complexArrays) {
+      // Complex Planimeter Harmonic Diamond Lattice across the arena interior
+      ctx.strokeStyle = 'rgba(16, 232, 155, 0.24)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(midX, CONFIG.ARENA_Y + 12);
+      ctx.lineTo(CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - 12, midY);
+      ctx.lineTo(midX, CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT - 12);
+      ctx.lineTo(CONFIG.ARENA_X + 12, midY);
+      ctx.closePath();
+      ctx.stroke();
+    }
     ctx.setLineDash([]);
     ctx.restore();
 
@@ -3402,17 +3632,18 @@ const RenderSystem = {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Rotating geometric hexagram triangles
-      for (let tri = 0; tri < 2; tri++) {
+      // Rotating geometric hexagram triangles (+ complex lattice ring when level.complexArrays)
+      for (let tri = 0; tri < (arr.isComplex ? 3 : 2); tri++) {
         ctx.save();
-        ctx.rotate((tri * Math.PI) / 3);
+        ctx.rotate((tri * Math.PI) / (arr.isComplex ? 4 : 3));
         ctx.strokeStyle = tri === 0 ? arr.hue : arr.core;
         ctx.globalAlpha = arr.activated ? 0.72 : 0.35;
         ctx.lineWidth = 1.1;
         ctx.beginPath();
-        for (let v = 0; v < 3; v++) {
-          const a = (v * Math.PI * 2) / 3;
-          const r = 24;
+        const verts = arr.isComplex && tri === 2 ? 4 : 3;
+        for (let v = 0; v < verts; v++) {
+          const a = (v * Math.PI * 2) / verts;
+          const r = verts === 4 ? 27 : 24;
           if (v === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
           else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
         }
@@ -3448,8 +3679,9 @@ const RenderSystem = {
       ctx.textBaseline = 'middle';
       ctx.fillText(arr.symbol, 0, 1);
 
-      for (let r = 0; r < 4; r++) {
-        const ra = arr.spinAngle * 0.8 + (r * Math.PI) / 2;
+      const nodeCount = arr.isComplex ? 8 : 4;
+      for (let r = 0; r < nodeCount; r++) {
+        const ra = arr.spinAngle * (r % 2 === 0 ? 0.8 : -0.95) + (r * Math.PI * 2) / nodeCount;
         ctx.fillStyle = arr.activated ? '#ffffff' : arr.hue;
         ctx.beginPath();
         ctx.arc(Math.cos(ra) * 30, Math.sin(ra) * 30, arr.activated ? 2.4 : 1.6, 0, Math.PI * 2);
@@ -3525,11 +3757,18 @@ const RenderSystem = {
     for (let i = 0; i < state.ambientMotes.length; i++) {
       const m = state.ambientMotes[i];
       ctx.globalAlpha = m.alpha;
+      if (m.glow) {
+        ctx.shadowColor = m.hue;
+        ctx.shadowBlur = 10;
+      } else {
+        ctx.shadowBlur = 0;
+      }
       ctx.fillStyle = m.hue;
       ctx.beginPath();
       ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   },
 
@@ -3792,6 +4031,9 @@ const RenderSystem = {
     if (p.prismShieldTimer > 0) {
       badges.push({ text: `PRISM SHIELD ${p.prismShieldTimer.toFixed(1)}s`, color: '#ff70d9' });
     }
+    if (p.waveDampenTimer > 0) {
+      badges.push({ text: `WAVE DRAG ${p.waveDampenTimer.toFixed(1)}s`, color: '#34d399' });
+    }
     if (badges.length === 0) return;
 
     ctx.save();
@@ -3948,9 +4190,16 @@ const RenderSystem = {
       for (let w = 0; w < s.waves.length; w++) {
         const wave = s.waves[w];
         ctx.save();
-        ctx.strokeStyle = s.type === HAZARD_TYPE.PULSATING ? '#ff4fa8' : '#c084fc';
-        ctx.globalAlpha = wave.alpha * 0.78;
-        ctx.lineWidth = s.type === HAZARD_TYPE.PULSATING ? 2.6 : 1.8;
+        if (wave.affectsDrawing) {
+          ctx.strokeStyle = wave.r <= 58 ? '#2dd4bf' : '#10e89b';
+          ctx.shadowColor = '#10e89b';
+          ctx.shadowBlur = 12;
+          ctx.lineWidth = wave.r <= 58 ? 2.8 : 2.2;
+        } else {
+          ctx.strokeStyle = s.type === HAZARD_TYPE.PULSATING ? '#ff4fa8' : '#c084fc';
+          ctx.lineWidth = s.type === HAZARD_TYPE.PULSATING ? 2.6 : 1.8;
+        }
+        ctx.globalAlpha = wave.alpha * 0.82;
         ctx.beginPath();
         ctx.arc(s.x, s.y, wave.r, 0, Math.PI * 2);
         ctx.stroke();
