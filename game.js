@@ -2503,11 +2503,11 @@ const RenderSystem = {
   caveCache: null,
   territoryCache: null,
 
-  initCaches() {
+  initCaches(level) {
     this.caveCache = document.createElement('canvas');
     this.caveCache.width = CONFIG.CANVAS_WIDTH;
     this.caveCache.height = CONFIG.CANVAS_HEIGHT;
-    this.buildCaveBackdropCache();
+    this.buildCaveBackdropCache(level);
 
     this.territoryCache = document.createElement('canvas');
     this.territoryCache.width = CONFIG.ARENA_WIDTH;
@@ -2529,26 +2529,27 @@ const RenderSystem = {
     ctx.closePath();
   },
 
-  buildCaveBackdropCache() {
+  buildCaveBackdropCache(level) {
+    const env = (level && level.environment) || LEVELS[0].environment;
     const ctx = this.caveCache.getContext('2d');
     const w = CONFIG.CANVAS_WIDTH;
     const h = CONFIG.CANVAS_HEIGHT;
 
-    // Bright, colourful luminous crystal cavern gradient
+    // Level-specific luminous crystal cavern gradient
     const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.48, 90, w * 0.5, h * 0.5, w * 0.78);
-    bgGrad.addColorStop(0, '#243c7a');
-    bgGrad.addColorStop(0.45, '#19295c');
-    bgGrad.addColorStop(0.8, '#1b1c4e');
-    bgGrad.addColorStop(1, '#101538');
+    bgGrad.addColorStop(0, env.bgInner);
+    bgGrad.addColorStop(0.45, env.bgMid);
+    bgGrad.addColorStop(0.8, env.bgOuter);
+    bgGrad.addColorStop(1, '#0b0e24');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Colourful ambient crystal glow pools (cyan, turquoise, magenta, gold)
+    // Colourful ambient crystal glow pools matching this chamber's environment
     const glowPools = [
-      { x: w * 0.16, y: h * 0.25, r: 240, color: 'rgba(46, 242, 216, 0.20)' },
-      { x: w * 0.84, y: h * 0.28, r: 240, color: 'rgba(217, 70, 239, 0.20)' },
-      { x: w * 0.2, y: h * 0.78, r: 220, color: 'rgba(6, 214, 160, 0.18)' },
-      { x: w * 0.82, y: h * 0.78, r: 220, color: 'rgba(255, 209, 102, 0.16)' }
+      { x: w * 0.16, y: h * 0.25, r: 245, color: env.poolColors[0] },
+      { x: w * 0.84, y: h * 0.28, r: 245, color: env.poolColors[1] },
+      { x: w * 0.2, y: h * 0.78, r: 225, color: env.poolColors[2] },
+      { x: w * 0.82, y: h * 0.78, r: 225, color: env.poolColors[3] }
     ];
     glowPools.forEach((p) => {
       const g = ctx.createRadialGradient(p.x, p.y, 12, p.x, p.y, p.r);
@@ -2569,20 +2570,21 @@ const RenderSystem = {
       ctx.stroke();
     }
 
-    // Decorative crystal formations in cyan, turquoise, magenta, and gold
+    // Decorative crystal formations tinted to the level's environment palette
+    const hues = env.crystalHues;
     const crystalClusters = [
-      { x: 38, y: 54, angle: 0.48, scale: 1.22, hue: '#00d4ff' },
-      { x: 108, y: 24, angle: 1.15, scale: 0.92, hue: '#06d6a0' },
-      { x: w - 42, y: 56, angle: -0.55, scale: 1.25, hue: '#e848d8' },
-      { x: w - 116, y: 26, angle: -1.1, scale: 0.9, hue: '#ffd166' },
-      { x: 42, y: h - 54, angle: 2.55, scale: 1.25, hue: '#06d6a0' },
-      { x: 116, y: h - 24, angle: 2.02, scale: 0.92, hue: '#ffd166' },
-      { x: w - 44, y: h - 56, angle: -2.48, scale: 1.3, hue: '#ffd166' },
-      { x: w - 120, y: h - 24, angle: -2.02, scale: 0.92, hue: '#e848d8' },
-      { x: w * 0.3, y: 22, angle: Math.PI, scale: 0.78, hue: '#00d4ff' },
-      { x: w * 0.7, y: 22, angle: Math.PI, scale: 0.78, hue: '#e848d8' },
-      { x: w * 0.3, y: h - 22, angle: 0, scale: 0.78, hue: '#06d6a0' },
-      { x: w * 0.7, y: h - 22, angle: 0, scale: 0.78, hue: '#ffd166' }
+      { x: 38, y: 54, angle: 0.48, scale: 1.22, hue: hues[0] },
+      { x: 108, y: 24, angle: 1.15, scale: 0.92, hue: hues[1] },
+      { x: w - 42, y: 56, angle: -0.55, scale: 1.25, hue: hues[2] },
+      { x: w - 116, y: 26, angle: -1.1, scale: 0.9, hue: hues[3] },
+      { x: 42, y: h - 54, angle: 2.55, scale: 1.25, hue: hues[1] },
+      { x: 116, y: h - 24, angle: 2.02, scale: 0.92, hue: hues[3] },
+      { x: w - 44, y: h - 56, angle: -2.48, scale: 1.3, hue: hues[3] },
+      { x: w - 120, y: h - 24, angle: -2.02, scale: 0.92, hue: hues[2] },
+      { x: w * 0.3, y: 22, angle: Math.PI, scale: 0.78, hue: hues[0] },
+      { x: w * 0.7, y: 22, angle: Math.PI, scale: 0.78, hue: hues[2] },
+      { x: w * 0.3, y: h - 22, angle: 0, scale: 0.78, hue: hues[1] },
+      { x: w * 0.7, y: h - 22, angle: 0, scale: 0.78, hue: hues[3] }
     ];
 
     crystalClusters.forEach((c) => {
@@ -2591,9 +2593,9 @@ const RenderSystem = {
 
     // Subtle glowing rounded frame around the arena
     ctx.save();
-    ctx.shadowColor = '#5ffbf1';
+    ctx.shadowColor = level ? level.accentColor : '#5ffbf1';
     ctx.shadowBlur = 16;
-    ctx.strokeStyle = 'rgba(130, 252, 240, 0.55)';
+    ctx.strokeStyle = 'rgba(165, 248, 240, 0.55)';
     ctx.lineWidth = 3;
     this.drawRoundedTilePath(
       ctx,
@@ -2666,12 +2668,18 @@ const RenderSystem = {
   },
 
   rebuildTerritoryCache(state) {
+    if (this.territoryCache.width !== CONFIG.ARENA_WIDTH || this.territoryCache.height !== CONFIG.ARENA_HEIGHT) {
+      this.territoryCache.width = CONFIG.ARENA_WIDTH;
+      this.territoryCache.height = CONFIG.ARENA_HEIGHT;
+    }
+    const level = LEVELS[state.currentLevelIndex];
+    const env = (level && level.environment) || LEVELS[0].environment;
     const ctx = this.territoryCache.getContext('2d');
     const cs = CONFIG.CELL_SIZE;
     ctx.clearRect(0, 0, CONFIG.ARENA_WIDTH, CONFIG.ARENA_HEIGHT);
 
     // Arena base floor behind rounded tiles
-    ctx.fillStyle = PALETTE.unclaimedFill;
+    ctx.fillStyle = env.unclaimedA;
     ctx.fillRect(0, 0, CONFIG.ARENA_WIDTH, CONFIG.ARENA_HEIGHT);
 
     for (let y = 0; y < CONFIG.GRID_ROWS; y++) {
@@ -2747,7 +2755,7 @@ const RenderSystem = {
         } else {
           // UNCAPTURED TERRITORY: Clearly visible rounded square grid tiles
           this.drawRoundedTilePath(ctx, px + 1, py + 1, cs - 2, cs - 2, 3);
-          ctx.fillStyle = (x + y) % 2 === 0 ? PALETTE.unclaimedTileA : PALETTE.unclaimedTileB;
+          ctx.fillStyle = (x + y) % 2 === 0 ? env.unclaimedA : env.unclaimedB;
           ctx.fill();
 
           ctx.strokeStyle = PALETTE.unclaimedGrid;
@@ -2773,8 +2781,13 @@ const RenderSystem = {
   },
 
   renderGame(ctx, state, dom) {
+    const level = LEVELS[state.currentLevelIndex];
     if (!this.caveCache) {
-      this.initCaches();
+      this.initCaches(level);
+      state.dirtyEnvironment = false;
+    } else if (state.dirtyEnvironment) {
+      this.buildCaveBackdropCache(level);
+      state.dirtyEnvironment = false;
     }
     if (state.dirtyTerritory) {
       this.rebuildTerritoryCache(state);
@@ -2791,8 +2804,9 @@ const RenderSystem = {
     // 1. Bright Colourful Geode Cave Backdrop + Decorative Crystal Formations
     ctx.drawImage(this.caveCache, 0, 0);
 
-    // 2. Ambient floating bioluminescent motes
+    // 2. Ambient floating bioluminescent motes & gentle rim floating crystals
     this.renderAmbientMotes(ctx, state);
+    this.renderFloatingCaveCrystals(ctx, state);
 
     // 3. Territory Grid (Uncaptured, Captured Colourful Tiles, Safe Perimeter, Sealed Boundaries)
     ctx.drawImage(this.territoryCache, CONFIG.ARENA_X, CONFIG.ARENA_Y);
@@ -2825,9 +2839,10 @@ const RenderSystem = {
     // 11. Player Glowing Circular Boundary Wheel
     this.renderBoundaryWheel(ctx, state);
 
-    // 12. Crystal Expansion Waves, Particles & Floating Popups
+    // 12. Crystal Expansion Waves, Particles, Floating Popups & Level 1 Tutorial
     this.renderCrystalExpansions(ctx, state);
     this.renderParticlesAndPopups(ctx, state);
+    this.renderTutorialPrompt(ctx, state);
 
     ctx.restore();
 
@@ -2880,22 +2895,24 @@ const RenderSystem = {
     ctx.textAlign = 'left';
     ctx.fillText('EMBER ▶', midX + 10, topY - 11);
 
-    // Energy Imbalance / Balance-to-Complete warning pill
+    // Energy Imbalance / Unique Objective status pill
     const level = LEVELS[state.currentLevelIndex];
-    const needsBalanceToFinish = level.requiresBalance && state.capturedPercent >= level.targetPercent && !state.chutes.isBalanced;
+    const blockedReason = state.capturedPercent >= level.targetPercent
+      ? UpdateSystem.getObjectiveBlockedReason(state)
+      : null;
 
-    if (state.chutes.isWarning || needsBalanceToFinish) {
+    if (state.chutes.isWarning || blockedReason) {
       const pulse = 0.72 + 0.28 * Math.sin(state.elapsedTime * 8);
       const isOverload = state.chutes.azure.unstable || state.chutes.ember.unstable;
-      const msg = needsBalanceToFinish
-        ? `SEAL BLOCKED: ${state.chutes.warningLabel} TO COMPLETE!`
+      const msg = blockedReason
+        ? `COMPLETE OBJECTIVE: ${blockedReason}`
         : `IMBALANCE WARNING • ${state.chutes.warningLabel}`;
 
       ctx.globalAlpha = pulse;
       ctx.fillStyle = isOverload ? 'rgba(120, 18, 52, 0.92)' : 'rgba(92, 46, 12, 0.90)';
       ctx.strokeStyle = isOverload ? '#ff3b8d' : '#ffb703';
       ctx.lineWidth = 1.6;
-      this.drawRoundedTilePath(ctx, midX - 175, topY - 46, 350, 24, 10);
+      this.drawRoundedTilePath(ctx, midX - 185, topY - 46, 370, 24, 10);
       ctx.fill();
       ctx.stroke();
 
@@ -2905,6 +2922,90 @@ const RenderSystem = {
       ctx.fillText(msg, midX, topY - 30);
     }
     ctx.restore();
+  },
+
+  renderFloatingCaveCrystals(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    const hues = (level && level.environment && level.environment.crystalHues) || ['#2ef2d8', '#c4b5fd'];
+    const spots = [
+      { x: 185, y: 36, s: 7.5, p: 0.2 },
+      { x: 1015, y: 36, s: 8.0, p: 1.8 },
+      { x: 185, y: 684, s: 7.5, p: 3.1 },
+      { x: 1015, y: 684, s: 8.0, p: 4.5 }
+    ];
+    for (let i = 0; i < spots.length; i++) {
+      const sp = spots[i];
+      const bob = Math.sin(state.elapsedTime * 2.2 + sp.p) * 4;
+      const hue = hues[i % hues.length];
+      ctx.save();
+      ctx.translate(sp.x, sp.y + bob);
+      ctx.rotate(Math.sin(state.elapsedTime * 0.9 + sp.p) * 0.25);
+      ctx.globalAlpha = 0.72;
+      ctx.shadowColor = hue;
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = hue;
+      ctx.beginPath();
+      ctx.moveTo(0, -sp.s);
+      ctx.lineTo(sp.s * 0.55, 0);
+      ctx.lineTo(0, sp.s);
+      ctx.lineTo(-sp.s * 0.55, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  },
+
+  renderTutorialPrompt(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || !level.isTutorial || state.phase !== GAME_STATES.PLAYING || state.completingTimer > 0) {
+      return;
+    }
+
+    const tut = state.tutorial;
+    let prompt = '';
+    if (!tut.hasMoved) {
+      prompt = 'TUTORIAL 1/4: Move along the glowing border with WASD or Arrow Keys';
+    } else if (!tut.hasStartedTrail && !state.player.isTrailing) {
+      prompt = 'TUTORIAL 2/4: Steer inward into the dark grid to draw a glowing trail';
+    } else if (state.player.isTrailing) {
+      prompt = 'TUTORIAL 3/4: Return to any glowing turquoise edge to capture crystal ground!';
+    } else {
+      prompt = 'TUTORIAL 4/4: Capture 25% & keep Azure/Ember balanced (±40%) to awaken the cave!';
+    }
+
+    const cx = CONFIG.CANVAS_WIDTH * 0.5;
+    const py = CONFIG.ARENA_Y + 34;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(20, 32, 74, 0.88)';
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.65)';
+    ctx.lineWidth = 1.5;
+    this.drawRoundedTilePath(ctx, cx - 260, py - 15, 520, 30, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#e0fdf9';
+    ctx.font = '700 11.5px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(prompt, cx, py + 4);
+    ctx.restore();
+
+    // Gentle inward arrow hint during Step 2
+    if (tut.hasMoved && !tut.hasStartedTrail && !state.player.isTrailing) {
+      const pulse = Math.sin(state.elapsedTime * 5) * 4;
+      ctx.save();
+      ctx.translate(state.player.px, state.player.py + 26 + pulse);
+      ctx.fillStyle = '#5eead4';
+      ctx.shadowColor = '#5eead4';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.moveTo(0, 9);
+      ctx.lineTo(-7, -3);
+      ctx.lineTo(7, -3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
   },
 
   renderTerritoryBadge(ctx, state) {
@@ -4567,6 +4668,7 @@ const GameController = {
     this.dom = this.queryDom();
     this.ctx = this.dom.canvas.getContext('2d');
     this.state = createGameState();
+    this.state.unlockedMaxLevel = LevelManager.loadUnlockedProgress();
 
     MenuBackdropSystem.init(this.dom.menuBgCanvas);
     this.buildLevelButtons();
@@ -4627,6 +4729,7 @@ const GameController = {
       btnMenuSettings: document.getElementById('btn-menu-settings'),
       btnMenuCredits: document.getElementById('btn-menu-credits'),
       btnLaunchSelected: document.getElementById('btn-launch-selected'),
+      btnResetProgress: document.getElementById('btn-reset-progress'),
       menuBackButtons: document.querySelectorAll('[data-menu-back]'),
       settingSfx: document.getElementById('setting-sfx'),
       settingFx: document.getElementById('setting-fx'),
@@ -4670,30 +4773,41 @@ const GameController = {
   buildLevelButtons() {
     this.dom.levelButtons.innerHTML = '';
     LEVELS.forEach((lvl, idx) => {
+      const unlocked = lvl.id <= this.state.unlockedMaxLevel;
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = idx === this.state.selectedLevelIndex ? 'chamber-card selected' : 'chamber-card';
+      card.disabled = !unlocked;
+      card.className = 'chamber-card';
+      if (idx === this.state.selectedLevelIndex && unlocked) card.classList.add('selected');
+      if (!unlocked) card.classList.add('locked');
       card.style.setProperty('--chamber-accent', lvl.accentColor);
-      const balanceNote = lvl.requiresBalance ? ' &bull; Sync Chutes' : '';
+
+      const lockTag = unlocked ? '' : ' • LOCKED';
       card.innerHTML = `
         <div class="chamber-card-top">
-          <span class="chamber-num">Chamber 0${lvl.id}</span>
+          <span class="chamber-num">Chamber 0${lvl.id}${lockTag}</span>
           <span class="chamber-gem" aria-hidden="true"></span>
         </div>
         <div class="chamber-name">${lvl.name}</div>
-        <div class="chamber-stats">Goal ${lvl.targetPercent}% &bull; ${lvl.shardCount} Shards${balanceNote}</div>
+        <div class="chamber-stats">${lvl.gridCols}&times;${lvl.gridRows} Grid &bull; Goal ${lvl.targetPercent}% &bull; ${lvl.shardCount} Shards</div>
+        <div class="chamber-objective">${unlocked ? lvl.objective.label : `Complete Chamber 0${lvl.id - 1} to unlock`}</div>
       `;
-      card.addEventListener('click', () => {
-        AudioSystem.playTrailStep();
-        this.state.selectedLevelIndex = idx;
-        this.dom.levelButtons.querySelectorAll('.chamber-card').forEach((el, i) => {
-          el.classList.toggle('selected', i === idx);
+      if (unlocked) {
+        card.addEventListener('click', () => {
+          AudioSystem.playTrailStep();
+          this.state.selectedLevelIndex = idx;
+          this.dom.levelButtons.querySelectorAll('.chamber-card').forEach((el, i) => {
+            el.classList.toggle('selected', i === idx);
+          });
+          this.dom.menuActiveChamber.textContent = `Chamber 0${lvl.id} \u2022 ${lvl.name}`;
+          LevelManager.loadLevel(this.state, idx, true);
         });
-        this.dom.menuActiveChamber.textContent = `Chamber 0${lvl.id} \u2022 ${lvl.name}`;
-        LevelManager.loadLevel(this.state, idx, true);
-      });
+      }
       this.dom.levelButtons.appendChild(card);
     });
+
+    const selectedLvl = LEVELS[this.state.selectedLevelIndex] || LEVELS[0];
+    this.dom.menuActiveChamber.textContent = `Chamber 0${selectedLvl.id} \u2022 ${selectedLvl.name}`;
   },
 
   bindUiEvents() {
@@ -4706,6 +4820,11 @@ const GameController = {
 
     this.dom.btnStart.addEventListener('click', startSelectedChamber);
     this.dom.btnLaunchSelected.addEventListener('click', startSelectedChamber);
+    this.dom.btnResetProgress.addEventListener('click', () => {
+      LevelManager.resetUnlockedProgress(this.state);
+      this.buildLevelButtons();
+      LevelManager.loadLevel(this.state, 0, true);
+    });
 
     this.dom.btnMenuLevels.addEventListener('click', () => this.showMenuView('levels'));
     this.dom.btnMenuHowto.addEventListener('click', () => this.showMenuView('howto'));
