@@ -247,6 +247,7 @@ function createGameState() {
     crystalNodes: [],
     particles: [],
     floatingTexts: [],
+    captureFlashes: [],
     ambientMotes: [],
     shakeTimer: 0,
     shakeIntensity: 0,
@@ -496,6 +497,7 @@ const LevelManager = {
 
     state.particles = [];
     state.floatingTexts = [];
+    state.captureFlashes = [];
     state.shakeTimer = 0;
     state.dirtyTerritory = true;
     InputHandler.reset();
@@ -786,6 +788,7 @@ const UpdateSystem = {
     state.elapsedTime += dt;
     this.updateAmbientMotes(state, dt);
     this.updateParticles(state, dt);
+    this.updateCaptureFlashes(state, dt);
     this.updateFloatingTexts(state, dt);
 
     if (state.shakeTimer > 0) {
@@ -999,20 +1002,12 @@ const UpdateSystem = {
     player.moveProgress = carryProgress;
   },
 
-  completeTrailCapture(state, dom) {
-    // 1. Convert active trail cells into captured territory
-    let newlyCaptured = 0;
-    for (let i = 0; i < state.trailCells.length; i++) {
-      const c = state.trailCells[i];
-      const idx = LevelManager.gridIndex(c.gx, c.gy);
-      if (state.grid[idx] !== CELL_TYPE.CAPTURED) {
-        state.grid[idx] = CELL_TYPE.CAPTURED;
-        newlyCaptured++;
-      }
-    }
-    state.trailCells = [];
-
-    // 2. Flood-fill from every active shard to mark unreachable UNCLAIMED pockets
+  /**
+   * Reliable 4-connected grid BFS flood-fill from every active shard hazard.
+   * Any UNCLAIMED cell unreachable from all hazards is sealed inside the
+   * player's closed boundary loop and converted into CAPTURED crystal ground.
+   */
+  floodFillTerritory(state) {
     const total = CONFIG.GRID_COLS * CONFIG.GRID_ROWS;
     const reachable = new Uint8Array(total);
     const queue = [];
@@ -1052,29 +1047,72 @@ const UpdateSystem = {
       }
     }
 
-    // 3. Fill all enclosed UNCLAIMED regions
-    let enclosedCentroidX = 0;
-    let enclosedCentroidY = 0;
-    let enclosedOnly = 0;
-    let rightSideCount = 0;
-
+    const enclosedCells = [];
     for (let y = 1; y < CONFIG.GRID_ROWS - 1; y++) {
       for (let x = 1; x < CONFIG.GRID_COLS - 1; x++) {
         const idx = LevelManager.gridIndex(x, y);
         if (state.grid[idx] === CELL_TYPE.UNCLAIMED && !reachable[idx]) {
           state.grid[idx] = CELL_TYPE.CAPTURED;
-          newlyCaptured++;
-          enclosedOnly++;
-          enclosedCentroidX += x;
-          enclosedCentroidY += y;
-          if (x >= CONFIG.GRID_COLS / 2) {
-            rightSideCount++;
-          }
+          enclosedCells.push({ gx: x, gy: y });
         }
       }
     }
 
-    // Recalculate total captured interior cells
+    return enclosedCells;
+  },
+
+  completeTrailCapture(state, dom) {
+    // 1. Convert active boundary trail cells into sealed captured territory
+    const newlyCapturedCells = [];
+    for (let i = 0; i < state.trailCells.length; i++) {
+      const c = state.trailCells[i];
+      const idx = LevelManager.gridIndex(c.gx, c.gy);
+      if (state.grid[idx] !== CELL_TYPE.CAPTURED) {
+        state.grid[idx] = CELL_TYPE.CAPTURED;
+        newlyCapturedCells.push({ gx: c.gx, gy: c.gy });
+      }
+    }
+    state.trailCells = [];
+
+    // 2. Flood-fill enclosed hazard-free pockets into captured crystal territory
+    const enclosedCells = this.floodFillTerritory(state);
+    const totalNewCells = newlyCapturedCells.length + enclosedCells.length;
+
+    let enclosedCentroidX = 0;
+    let enclosedCentroidY = 0;
+    let rightSideCount = 0;
+
+    for (let i = 0; i < enclosedCells.length; i++) {
+      const c = enclosedCells[i];
+      enclosedCentroidX += c.gx;
+      enclosedCentroidY += c.gy;
+      if (c.gx >= CONFIG.GRID_COLS / 2) {
+        rightSideCount++;
+      }
+    }
+
+    // Spawn smooth crystalline capture-wave shimmer across newly sealed tiles
+    const waveOriginX = enclosedCells.length > 0
+      ? enclosedCentroidX / enclosedCells.length
+      : state.player.gx;
+    const waveOriginY = enclosedCells.length > 0
+      ? enclosedCentroidY / enclosedCells.length
+      : state.player.gy;
+    const allNew = newlyCapturedCells.concat(enclosedCells);
+    const stepStride = allNew.length > 350 ? 2 : 1;
+    for (let i = 0; i < allNew.length; i += stepStride) {
+      const cell = allNew[i];
+      const dist = Math.hypot(cell.gx - waveOriginX, cell.gy - waveOriginY);
+      state.captureFlashes.push({
+        gx: cell.gx,
+        gy: cell.gy,
+        delay: Math.min(0.24, dist * 0.008),
+        life: 0.36,
+        maxLife: 0.36
+      });
+    }
+
+    // 3. Recalculate exact captured territory percentage
     let interiorCaptured = 0;
     for (let y = 1; y < CONFIG.GRID_ROWS - 1; y++) {
       for (let x = 1; x < CONFIG.GRID_COLS - 1; x++) {
@@ -1094,9 +1132,10 @@ const UpdateSystem = {
     }
 
     // 4. Score, Crystal Node enclosure, and Chute energy channeling
-    const areaRatio = newlyCaptured / state.totalInteriorCells;
+    const areaRatio = totalNewCells / state.totalInteriorCells;
+    const gainedPercent = areaRatio * 100;
     const comboMult = areaRatio > 0.14 ? 2.0 : areaRatio > 0.06 ? 1.4 : 1.0;
-    let gainedScore = Math.round(newlyCaptured * 18 * comboMult);
+    let gainedScore = Math.round(totalNewCells * 18 * comboMult);
 
     const aetherBoost = Math.min(34, 4 + areaRatio * 135);
     state.chutes.aether.charge = Math.min(100, state.chutes.aether.charge + aetherBoost);
@@ -1118,27 +1157,28 @@ const UpdateSystem = {
         state.chutes.surge.charge = Math.max(0, state.chutes.surge.charge - 10);
         this.spawnSparkBurst(state, node.x, node.y, PALETTE.nodeGold, 18);
         this.spawnChuteStream(state, node.x, node.y, state.chutes.aether, PALETTE.aetherCyan);
-        this.spawnFloatingText(state, node.x, node.y - 10, '+450 NODE!', PALETTE.nodeGold);
+        this.spawnFloatingText(state, node.x, node.y - 12, '+450 NODE!', PALETTE.nodeGold);
       }
     }
 
     state.score += gainedScore;
 
-    // Visual celebration
-    const fxPos = enclosedOnly > 0
+    // Visual celebration & clear territory % feedback
+    const fxPos = enclosedCells.length > 0
       ? LevelManager.gridToWorldCenter(
-          Math.round(enclosedCentroidX / enclosedOnly),
-          Math.round(enclosedCentroidY / enclosedOnly)
+          Math.round(enclosedCentroidX / enclosedCells.length),
+          Math.round(enclosedCentroidY / enclosedCells.length)
         )
       : { x: state.player.px, y: state.player.py };
 
-    this.spawnSparkBurst(state, fxPos.x, fxPos.y, PALETTE.aetherCyan, Math.min(28, 8 + enclosedOnly));
+    this.spawnSparkBurst(state, fxPos.x, fxPos.y, PALETTE.aetherCyan, Math.min(28, 8 + enclosedCells.length));
     this.spawnChuteStream(state, fxPos.x, fxPos.y, state.chutes.aether, PALETTE.aetherCyan);
+    const pctLabel = gainedPercent >= 0.1 ? ` (+${gainedPercent.toFixed(1)}%)` : '';
     this.spawnFloatingText(
       state,
       fxPos.x,
       fxPos.y,
-      comboMult > 1 ? `+${gainedScore} SURGE!` : `+${gainedScore}`,
+      comboMult > 1 ? `+${gainedScore}${pctLabel}` : `+${gainedScore}${pctLabel}`,
       PALETTE.aetherCyan
     );
 
@@ -1163,6 +1203,8 @@ const UpdateSystem = {
     if (state.grid[LevelManager.gridIndex(center.gx, center.gy)] === CELL_TYPE.UNCLAIMED) {
       return center;
     }
+
+    // Quick 3x3 check first
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const nx = center.gx + dx;
@@ -1170,6 +1212,38 @@ const UpdateSystem = {
         if (nx > 0 && nx < CONFIG.GRID_COLS - 1 && ny > 0 && ny < CONFIG.GRID_ROWS - 1) {
           if (state.grid[LevelManager.gridIndex(nx, ny)] === CELL_TYPE.UNCLAIMED) {
             return { gx: nx, gy: ny };
+          }
+        }
+      }
+    }
+
+    // Full BFS fallback if a trail cut directly across the shard's cell
+    const total = CONFIG.GRID_COLS * CONFIG.GRID_ROWS;
+    const visited = new Uint8Array(total);
+    const queue = [center.gx, center.gy];
+    visited[LevelManager.gridIndex(center.gx, center.gy)] = 1;
+    let head = 0;
+
+    while (head < queue.length) {
+      const gx = queue[head++];
+      const gy = queue[head++];
+      if (state.grid[LevelManager.gridIndex(gx, gy)] === CELL_TYPE.UNCLAIMED) {
+        return { gx, gy };
+      }
+      const neighbors = [
+        [gx + 1, gy],
+        [gx - 1, gy],
+        [gx, gy + 1],
+        [gx, gy - 1]
+      ];
+      for (let i = 0; i < neighbors.length; i++) {
+        const nx = neighbors[i][0];
+        const ny = neighbors[i][1];
+        if (nx > 0 && nx < CONFIG.GRID_COLS - 1 && ny > 0 && ny < CONFIG.GRID_ROWS - 1) {
+          const nIdx = LevelManager.gridIndex(nx, ny);
+          if (!visited[nIdx]) {
+            visited[nIdx] = 1;
+            queue.push(nx, ny);
           }
         }
       }
@@ -1332,6 +1406,20 @@ const UpdateSystem = {
       p.life -= dt;
       if (p.life <= 0) {
         state.particles.splice(i, 1);
+      }
+    }
+  },
+
+  updateCaptureFlashes(state, dt) {
+    for (let i = state.captureFlashes.length - 1; i >= 0; i--) {
+      const cf = state.captureFlashes[i];
+      if (cf.delay > 0) {
+        cf.delay -= dt;
+        continue;
+      }
+      cf.life -= dt;
+      if (cf.life <= 0) {
+        state.captureFlashes.splice(i, 1);
       }
     }
   },
@@ -1660,18 +1748,20 @@ const RenderSystem = {
 
     // 3. Territory Grid (Uncaptured, Captured Colourful Tiles, Safe Perimeter, Sealed Boundaries)
     ctx.drawImage(this.territoryCache, CONFIG.ARENA_X, CONFIG.ARENA_Y);
+    this.renderCaptureFlashes(ctx, state);
 
     // 4. Dangerous Area Warnings (Shard danger zones & Surge Chute intake warning)
     this.renderDangerZones(ctx, state);
 
-    // 5. Player Starting Position Beacon
+    // 5. Player Starting Position Beacon & Safe Anchor Cue
     this.renderStartingBeacon(ctx, state);
 
     // 6. Active Boundary Lines (Live Carving Trail)
     this.renderActiveTrail(ctx, state);
 
-    // 7. Crystal-Facet Planimeter Arrays (4 Corner Measurement Arrays)
+    // 7. Crystal-Facet Planimeter Arrays (4 Corner Measurement Arrays) + Live Arena % Badge
     this.renderPlanimeterArrays(ctx, state);
+    this.renderTerritoryBadge(ctx, state);
 
     // 8. Two Competing Energy Output Chutes
     this.renderCompetingChutes(ctx, state);
@@ -1692,6 +1782,52 @@ const RenderSystem = {
 
     // 13. Synchronize DOM HUD
     this.updateHud(state, dom);
+  },
+
+  renderCaptureFlashes(ctx, state) {
+    if (state.captureFlashes.length === 0) return;
+
+    const cs = CONFIG.CELL_SIZE;
+    ctx.save();
+    for (let i = 0; i < state.captureFlashes.length; i++) {
+      const cf = state.captureFlashes[i];
+      if (cf.delay > 0) continue;
+
+      const t = Math.max(0, cf.life / cf.maxLife);
+      const px = CONFIG.ARENA_X + cf.gx * cs;
+      const py = CONFIG.ARENA_Y + cf.gy * cs;
+      ctx.globalAlpha = t * 0.72;
+      ctx.fillStyle = t > 0.55 ? '#ffffff' : '#80ffdb';
+      this.drawRoundedTilePath(ctx, px + 1, py + 1, cs - 2, cs - 2, 3.5);
+      ctx.fill();
+    }
+    ctx.restore();
+  },
+
+  renderTerritoryBadge(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    const pctText = `${state.capturedPercent.toFixed(1)}% / ${level.targetPercent}%`;
+    const cx = CONFIG.CANVAS_WIDTH * 0.5;
+    const by = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT + 24;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 27, 62, 0.88)';
+    ctx.strokeStyle = 'rgba(109, 249, 228, 0.45)';
+    ctx.lineWidth = 1.4;
+    this.drawRoundedTilePath(ctx, cx - 108, by - 13, 216, 26, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#a5f3fc';
+    ctx.font = '700 10px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('CAPTURED', cx - 94, by + 3.5);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 12px "Consolas", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(pctText, cx + 94, by + 4);
+    ctx.restore();
   },
 
   renderDangerZones(ctx, state) {
@@ -1766,6 +1902,20 @@ const RenderSystem = {
     ctx.textAlign = 'center';
     ctx.fillText('START', 0, -16);
     ctx.restore();
+
+    // Highlight safe return anchor while carving an open boundary trail
+    if (state.player.isTrailing) {
+      const anchor = LevelManager.gridToWorldCenter(state.player.safeAnchor.gx, state.player.safeAnchor.gy);
+      const ringR = 11 + Math.sin(state.elapsedTime * 7) * 2.5;
+      ctx.save();
+      ctx.strokeStyle = '#6fffe9';
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.78;
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   },
 
   renderPlanimeterArrays(ctx, state) {
@@ -2249,10 +2399,10 @@ const RenderSystem = {
 
   updateHud(state, dom) {
     const level = LEVELS[state.currentLevelIndex];
-    const pct = Math.floor(state.capturedPercent);
+    const pctDisplay = state.capturedPercent.toFixed(1);
 
     dom.hudLevel.textContent = `0${level.id}`;
-    dom.hudTerritory.textContent = `${pct}% / ${level.targetPercent}%`;
+    dom.hudTerritory.textContent = `${pctDisplay}% / ${level.targetPercent}%`;
     dom.hudTerritoryBar.style.width = `${Math.min(100, (state.capturedPercent / level.targetPercent) * 100)}%`;
 
     const aetherPct = Math.floor(state.chutes.aether.charge);
