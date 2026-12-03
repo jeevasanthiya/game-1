@@ -238,27 +238,34 @@ const LEVELS = [
   },
   {
     id: 4,
-    name: 'Twin Chute Sanctuary',
-    gridCols: 56,
-    gridRows: 36,
-    targetPercent: 76,
-    shardCount: 8,
-    hazards: { guardian: 3, stationary: 2, rotating: 2, pulsating: 1 },
-    shardSpeed: 162,
+    name: 'Sapphire Pressure',
+    gridCols: 54,
+    gridRows: 34,
+    targetPercent: 50,
+    shardCount: 7,
+    hazards: { guardian: 3, stationary: 1, rotating: 2, pulsating: 1 },
+    shardSpeed: 176,
     nodeCount: 6,
-    ambientChuteRate: 1.05,
+    ambientChuteRate: 1.12,
     requiresBalance: true,
-    balanceTolerance: 22,
-    objective: { type: 'collect', minCollected: 4, label: 'Capture 76%, balance chutes, & collect 4 Crystals' },
-    accentColor: '#38bdf8',
+    balanceTolerance: 16,
+    layout: 'sapphire_pressure',
+    hasPressureZones: true,
+    objective: { type: 'arrays', minArrays: 4, label: 'Capture 50%, balance chutes (±16%), & activate all 4 Arrays' },
+    accentColor: '#3b82f6',
     environment: {
-      bgInner: '#1f3e7a',
-      bgMid: '#162959',
-      bgOuter: '#0e193b',
-      poolColors: ['rgba(0, 212, 255, 0.22)', 'rgba(255, 209, 102, 0.20)', 'rgba(56, 242, 216, 0.18)', 'rgba(217, 70, 239, 0.16)'],
-      unclaimedA: '#1b3166',
-      unclaimedB: '#213a75',
-      crystalHues: ['#00d4ff', '#ffd166', '#38f2d8', '#f59e0b']
+      bgInner: '#0c3570',
+      bgMid: '#07224d',
+      bgOuter: '#04122e',
+      poolColors: [
+        'rgba(59, 130, 246, 0.28)',
+        'rgba(14, 165, 233, 0.24)',
+        'rgba(96, 165, 250, 0.20)',
+        'rgba(37, 99, 235, 0.18)'
+      ],
+      unclaimedA: '#081f47',
+      unclaimedB: '#0c2757',
+      crystalHues: ['#3b82f6', '#60a5fa', '#0ea5e9', '#93c5fd']
     }
   },
   {
@@ -488,7 +495,10 @@ function createGameState() {
       invulnTimer: 0,
       azureSpeedTimer: 0,
       prismShieldTimer: 0,
-      waveDampenTimer: 0
+      waveDampenTimer: 0,
+      pressureMod: 1.0,
+      pressureTimer: 0,
+      pressureLabel: ''
     },
     collectibleRespawnTimer: 0,
     chutes: {
@@ -500,6 +510,7 @@ function createGameState() {
       warningLabel: 'BALANCED'
     },
     shards: [],
+    pressureZones: [],
     crystalNodes: [],
     planimeterArrays: [],
     activeArrayCount: 0,
@@ -807,6 +818,7 @@ const LevelManager = {
     this.resetPlayer(state);
     this.initChutes(state);
     this.initPlanimeterArrays(state, level);
+    this.initPressureZones(state, level);
     this.spawnCrystalNodes(state, level);
     this.spawnShards(state, level);
     this.initAmbientMotes(state);
@@ -902,9 +914,38 @@ const LevelManager = {
       invulnTimer: 0,
       azureSpeedTimer: 0,
       prismShieldTimer: 0,
-      waveDampenTimer: 0
+      waveDampenTimer: 0,
+      pressureMod: 1.0,
+      pressureTimer: 0,
+      pressureLabel: ''
     });
     state.collectibleRespawnTimer = 0;
+  },
+
+  initPressureZones(state, level) {
+    state.pressureZones = [];
+    if (!level || !level.hasPressureZones) return;
+
+    const specs = [
+      { rx: 0.28, ry: 0.31, mode: 'heavy', speedFactor: 0.56, duration: 2.2, label: 'HIGH PRESSURE (-44%)' },
+      { rx: 0.72, ry: 0.31, mode: 'surge', speedFactor: 1.48, duration: 2.2, label: 'HYDRO SURGE (+48%)' },
+      { rx: 0.28, ry: 0.69, mode: 'surge', speedFactor: 1.48, duration: 2.2, label: 'HYDRO SURGE (+48%)' },
+      { rx: 0.72, ry: 0.69, mode: 'heavy', speedFactor: 0.56, duration: 2.2, label: 'HIGH PRESSURE (-44%)' }
+    ];
+
+    specs.forEach((sp, idx) => {
+      state.pressureZones.push({
+        x: CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * sp.rx,
+        y: CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * sp.ry,
+        radius: 56,
+        mode: sp.mode,
+        speedFactor: sp.speedFactor,
+        duration: sp.duration,
+        label: sp.label,
+        phase: idx * 1.4,
+        retriggerCooldown: 0
+      });
+    });
   },
 
   initPlanimeterArrays(state, level) {
@@ -1164,18 +1205,20 @@ const LevelManager = {
     const level = LEVELS[state.currentLevelIndex];
     const hues = (level && level.environment && level.environment.crystalHues) || ['#5ef7e2', '#b78cff'];
     const isEmerald = Boolean(level && level.layout === 'emerald_resonance');
-    const count = isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
+    const isSapphire = Boolean(level && level.layout === 'sapphire_pressure');
+    const count = isSapphire ? 64 : isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
     state.ambientMotes = [];
     for (let i = 0; i < count; i++) {
       state.ambientMotes.push({
         x: Math.random() * CONFIG.CANVAS_WIDTH,
         y: Math.random() * CONFIG.CANVAS_HEIGHT,
-        r: (isEmerald ? 1.3 : 1.0) + Math.random() * 2.3,
-        vx: (Math.random() - 0.5) * 14,
-        vy: -6 - Math.random() * 12,
-        alpha: (isEmerald ? 0.34 : 0.25) + Math.random() * 0.55,
+        r: isSapphire ? 2.2 + Math.random() * 4.4 : (isEmerald ? 1.3 : 1.0) + Math.random() * 2.3,
+        vx: (Math.random() - 0.5) * (isSapphire ? 10 : 14),
+        vy: isSapphire ? -14 - Math.random() * 20 : -6 - Math.random() * 12,
+        alpha: (isEmerald || isSapphire ? 0.34 : 0.25) + Math.random() * 0.55,
         phase: Math.random() * Math.PI * 2,
         glow: isEmerald && i % 2 === 0,
+        isBubble: isSapphire,
         hue: hues[i % hues.length]
       });
     }
@@ -1427,7 +1470,15 @@ const UpdateSystem = {
     if (state.player.waveDampenTimer > 0) {
       state.player.waveDampenTimer = Math.max(0, state.player.waveDampenTimer - dt);
     }
+    if (state.player.pressureTimer > 0) {
+      state.player.pressureTimer = Math.max(0, state.player.pressureTimer - dt);
+      if (state.player.pressureTimer <= 0) {
+        state.player.pressureMod = 1.0;
+        state.player.pressureLabel = '';
+      }
+    }
 
+    this.updatePressureZones(state, dt);
     this.updatePlayerWheel(state, dt, dom);
     this.updateCollectibles(state, dt);
     this.updateShards(state, dt);
@@ -1513,7 +1564,8 @@ const UpdateSystem = {
 
     const speedBoost = player.azureSpeedTimer > 0 ? 1.4 : 1.0;
     const waveDrag = player.waveDampenTimer > 0 ? 0.52 : 1.0;
-    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * state.settings.speedMultiplier * speedBoost * waveDrag * dt;
+    const pressureMul = player.pressureTimer > 0 ? player.pressureMod : 1.0;
+    player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * state.settings.speedMultiplier * speedBoost * waveDrag * pressureMul * dt;
 
     while (player.moveProgress >= 1) {
       const prevGx = player.gx;
@@ -2506,12 +2558,39 @@ const UpdateSystem = {
     }
   },
 
+  updatePressureZones(state, dt) {
+    if (!state.pressureZones || state.pressureZones.length === 0) return;
+    const player = state.player;
+    for (let i = 0; i < state.pressureZones.length; i++) {
+      const z = state.pressureZones[i];
+      if (z.retriggerCooldown > 0) {
+        z.retriggerCooldown = Math.max(0, z.retriggerCooldown - dt);
+      }
+      const dist = Math.hypot(player.px - z.x, player.py - z.y);
+      if (dist <= z.radius && z.retriggerCooldown <= 0) {
+        z.retriggerCooldown = 1.15;
+        player.pressureMod = z.speedFactor;
+        player.pressureTimer = z.duration;
+        player.pressureLabel = z.mode === 'heavy' ? 'PRESSURE DRAG' : 'HYDRO SURGE';
+        AudioSystem.playTone(z.mode === 'heavy' ? 196 : 587, 0.22, 'sine', 0.05, z.mode === 'heavy' ? 146 : 784);
+        this.spawnColourfulCrystalBurst(state, player.px, player.py, 8);
+        this.spawnFloatingText(
+          state,
+          player.px,
+          player.py - 18,
+          z.mode === 'heavy' ? 'DEEP PRESSURE (-44% SPD)' : 'HYDRO SURGE (+48% SPD)',
+          z.mode === 'heavy' ? '#60a5fa' : '#38bdf8'
+        );
+      }
+    }
+  },
+
   updateAmbientMotes(state, dt) {
     const level = LEVELS[state.currentLevelIndex];
-    const sway = level && level.layout === 'emerald_resonance';
+    const sway = level && (level.layout === 'emerald_resonance' || level.layout === 'sapphire_pressure');
     for (let i = 0; i < state.ambientMotes.length; i++) {
       const m = state.ambientMotes[i];
-      const driftX = sway ? Math.sin(state.elapsedTime * 1.6 + (m.phase || 0)) * 12 : 0;
+      const driftX = sway ? Math.sin(state.elapsedTime * 1.6 + (m.phase || 0)) * (m.isBubble ? 16 : 12) : 0;
       m.x += (m.vx + driftX) * dt;
       m.y += m.vy * dt;
       if (m.y < -8) m.y = CONFIG.CANVAS_HEIGHT + 8;
@@ -2961,17 +3040,20 @@ const RenderSystem = {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    // 1. Bright Colourful Geode Cave Backdrop + Animated Cave Wall Waves
+    // 1. Bright Colourful Geode Cave Backdrop + Animated Cave Wall Waves & Water Reflections
     ctx.drawImage(this.caveCache, 0, 0);
+    this.renderWaterReflections(ctx, state);
     this.renderAnimatedCaveWalls(ctx, state);
 
-    // 2. Ambient floating bioluminescent motes, glowing crystal plants & gentle rim crystals
+    // 2. Ambient floating bubbles/motes, crystal plants, sapphire formations & rim crystals
     this.renderAmbientMotes(ctx, state);
     this.renderCrystalPlants(ctx, state);
+    this.renderSapphireFormations(ctx, state);
     this.renderFloatingCaveCrystals(ctx, state);
 
     // 3. Territory Grid (Uncaptured, Captured Colourful Tiles, Safe Perimeter, Sealed Boundaries)
     ctx.drawImage(this.territoryCache, CONFIG.ARENA_X, CONFIG.ARENA_Y);
+    this.renderPressureZones(ctx, state);
     this.renderMagicalEnergyRings(ctx, state);
     this.renderCaptureFlashes(ctx, state);
 
@@ -3185,6 +3267,162 @@ const RenderSystem = {
         ctx.closePath();
         ctx.fill();
       }
+      ctx.restore();
+    }
+  },
+
+  renderWaterReflections(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'sapphire_pressure') return;
+
+    const t = state.elapsedTime;
+    const w = CONFIG.CANVAS_WIDTH;
+    const h = CONFIG.CANVAS_HEIGHT;
+
+    ctx.save();
+    // Shimmering diagonal underwater caustic light rays
+    for (let i = 0; i < 6; i++) {
+      const sway = Math.sin(t * 0.75 + i * 1.15) * 42;
+      const xTop = 140 + i * 185 + sway;
+      const grad = ctx.createLinearGradient(xTop, 0, xTop + 90, h);
+      grad.addColorStop(0, 'rgba(125, 211, 252, 0.14)');
+      grad.addColorStop(0.55, 'rgba(59, 130, 246, 0.06)');
+      grad.addColorStop(1, 'rgba(14, 165, 233, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(xTop, 0);
+      ctx.lineTo(xTop + 72, 0);
+      ctx.lineTo(xTop + 175, h);
+      ctx.lineTo(xTop + 55, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Subtle undulating caustic water ripples across the cavern floor
+    ctx.strokeStyle = 'rgba(147, 197, 253, 0.16)';
+    ctx.lineWidth = 1.6;
+    for (let r = 0; r < 5; r++) {
+      const baseY = 90 + r * 135;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 32) {
+        const y = baseY + Math.sin(x * 0.014 + t * 1.35 + r * 0.9) * 14;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  renderSapphireFormations(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'sapphire_pressure') return;
+
+    const formations = [
+      { x: 156, y: 24, angle: 0.3, scale: 1.0, hue: '#3b82f6' },
+      { x: CONFIG.CANVAS_WIDTH - 156, y: 24, angle: -0.3, scale: 1.0, hue: '#0ea5e9' },
+      { x: 156, y: CONFIG.CANVAS_HEIGHT - 24, angle: Math.PI - 0.3, scale: 1.05, hue: '#60a5fa' },
+      { x: CONFIG.CANVAS_WIDTH - 156, y: CONFIG.CANVAS_HEIGHT - 24, angle: Math.PI + 0.3, scale: 1.05, hue: '#3b82f6' },
+      { x: CONFIG.CANVAS_WIDTH * 0.5, y: 22, angle: Math.PI, scale: 0.88, hue: '#93c5fd' },
+      { x: CONFIG.CANVAS_WIDTH * 0.5, y: CONFIG.CANVAS_HEIGHT - 22, angle: 0, scale: 0.88, hue: '#60a5fa' }
+    ];
+
+    const t = state.elapsedTime;
+    for (let i = 0; i < formations.length; i++) {
+      const f = formations[i];
+      const gleam = 0.68 + 0.28 * Math.sin(t * 2.4 + i * 1.1);
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(f.angle + Math.sin(t * 1.2 + i) * 0.06);
+      ctx.scale(f.scale, f.scale);
+      ctx.globalAlpha = gleam;
+      ctx.shadowColor = f.hue;
+      ctx.shadowBlur = 16;
+
+      // Triple hexagonal sapphire crystal cluster
+      const shards = [
+        { dx: -10, h: 18, w: 6, rot: -0.25 },
+        { dx: 0, h: 28, w: 8, rot: 0 },
+        { dx: 10, h: 20, w: 6, rot: 0.26 }
+      ];
+      shards.forEach((sh) => {
+        ctx.save();
+        ctx.translate(sh.dx, 0);
+        ctx.rotate(sh.rot);
+        ctx.fillStyle = f.hue;
+        ctx.beginPath();
+        ctx.moveTo(0, -sh.h);
+        ctx.lineTo(sh.w, -sh.h * 0.25);
+        ctx.lineTo(sh.w * 0.7, 6);
+        ctx.lineTo(-sh.w * 0.7, 6);
+        ctx.lineTo(-sh.w, -sh.h * 0.25);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(0, -sh.h * 0.82);
+        ctx.lineTo(sh.w * 0.42, -sh.h * 0.28);
+        ctx.lineTo(0, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      });
+      ctx.restore();
+    }
+  },
+
+  renderPressureZones(ctx, state) {
+    if (!state.pressureZones || state.pressureZones.length === 0) return;
+
+    const t = state.elapsedTime;
+    for (let i = 0; i < state.pressureZones.length; i++) {
+      const z = state.pressureZones[i];
+      const isHeavy = z.mode === 'heavy';
+      const primary = isHeavy ? '#3b82f6' : '#38bdf8';
+      const accent = isHeavy ? '#93c5fd' : '#bae6fd';
+      const pulse = 0.88 + 0.12 * Math.sin(t * 2.5 + z.phase);
+
+      ctx.save();
+      ctx.translate(z.x, z.y);
+
+      // Soft translucent deep-sea pressure fill
+      const grad = ctx.createRadialGradient(0, 0, 6, 0, 0, z.radius * pulse);
+      grad.addColorStop(0, isHeavy ? 'rgba(30, 64, 175, 0.34)' : 'rgba(14, 165, 233, 0.28)');
+      grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, z.radius * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Animated inward (heavy pressure) or outward (hydro surge) rings
+      for (let r = 0; r < 2; r++) {
+        const frac = ((t * 0.55) + r * 0.5) % 1;
+        const ringFrac = isHeavy ? 1 - frac : frac;
+        const rad = 14 + ringFrac * (z.radius - 14);
+        ctx.strokeStyle = primary;
+        ctx.globalAlpha = (1 - frac) * 0.58;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Outer dashed perimeter & zone speed label
+      ctx.globalAlpha = 0.62;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, z.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.85;
+      ctx.font = '700 8.5px "Consolas", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(isHeavy ? 'PRESSURE -44%' : 'SURGE +48%', 0, 3);
       ctx.restore();
     }
   },
@@ -3757,16 +3995,32 @@ const RenderSystem = {
     for (let i = 0; i < state.ambientMotes.length; i++) {
       const m = state.ambientMotes[i];
       ctx.globalAlpha = m.alpha;
-      if (m.glow) {
-        ctx.shadowColor = m.hue;
-        ctx.shadowBlur = 10;
+      if (m.isBubble) {
+        // Blue crystal underwater bubble with crisp highlight
+        ctx.strokeStyle = m.hue;
+        ctx.lineWidth = 1.1;
+        ctx.shadowColor = '#60a5fa';
+        ctx.shadowBlur = 7;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.72)';
+        ctx.beginPath();
+        ctx.arc(m.x - m.r * 0.34, m.y - m.r * 0.34, Math.max(0.8, m.r * 0.28), 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        ctx.shadowBlur = 0;
+        if (m.glow) {
+          ctx.shadowColor = m.hue;
+          ctx.shadowBlur = 10;
+        } else {
+          ctx.shadowBlur = 0;
+        }
+        ctx.fillStyle = m.hue;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.fillStyle = m.hue;
-      ctx.beginPath();
-      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-      ctx.fill();
     }
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
@@ -4033,6 +4287,13 @@ const RenderSystem = {
     }
     if (p.waveDampenTimer > 0) {
       badges.push({ text: `WAVE DRAG ${p.waveDampenTimer.toFixed(1)}s`, color: '#34d399' });
+    }
+    if (p.pressureTimer > 0) {
+      const isHeavy = p.pressureMod < 1;
+      badges.push({
+        text: `${p.pressureLabel} ${p.pressureTimer.toFixed(1)}s`,
+        color: isHeavy ? '#60a5fa' : '#38bdf8'
+      });
     }
     if (badges.length === 0) return;
 
