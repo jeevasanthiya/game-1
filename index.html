@@ -34,15 +34,19 @@
           </div>
         </div>
 
-        <div class="hud-card hud-chutes-card" title="Competing Energy Output Chutes">
+        <div class="hud-card hud-chutes-card" id="hud-chutes-card" title="Balance throughput between Azure (Left) and Ember (Right) Energy Chutes">
           <div class="hud-card-row">
-            <span class="hud-label chute-a-label">Aether <strong id="hud-chute-a">0%</strong></span>
-            <span class="hud-label vs-label">CHUTES</span>
-            <span class="hud-label chute-b-label"><strong id="hud-chute-b">0%</strong> Surge</span>
+            <span class="hud-label chute-a-label">Azure <strong id="hud-chute-a">34%</strong></span>
+            <span id="hud-balance-badge" class="hud-balance-badge balanced">BALANCED</span>
+            <span class="hud-label chute-b-label"><strong id="hud-chute-b">34%</strong> Ember</span>
           </div>
           <div class="hud-dual-track">
             <div id="hud-chute-a-bar" class="hud-dual-fill chute-a-fill"></div>
             <div id="hud-chute-b-bar" class="hud-dual-fill chute-b-fill"></div>
+          </div>
+          <div class="hud-card-row hud-eff-row">
+            <span id="hud-eff-a" class="hud-eff-text chute-a-label">EFF 95%</span>
+            <span id="hud-eff-b" class="hud-eff-text chute-b-label">EFF 95%</span>
           </div>
         </div>
 
@@ -97,7 +101,7 @@
                 <span id="summary-captured" class="summary-value">0%</span>
               </div>
               <div class="summary-stat">
-                <span class="summary-label">Aether Output</span>
+                <span class="summary-label">Chute Balance</span>
                 <span id="summary-aether" class="summary-value">0%</span>
               </div>
               <div class="summary-stat">
@@ -287,7 +291,7 @@
       <section id="menu-view-howto" class="menu-view menu-subpanel" aria-labelledby="howto-heading">
         <div class="subpanel-header">
           <h2 id="howto-heading" class="subpanel-title">Way of the Boundary Wheel</h2>
-          <p class="subpanel-desc">Master the crystalline currents before the Surge Chute overwhelms the cavern.</p>
+          <p class="subpanel-desc">Master the crystalline currents and keep the Azure &amp; Ember Chutes in equilibrium.</p>
         </div>
         <div class="howto-grid">
           <article class="howto-card">
@@ -295,8 +299,8 @@
             <p>Steer with <kbd>WASD</kbd> or <kbd>Arrow Keys</kbd> (or touch D-pad). Venture into unclaimed floor and return to any crystal wall to crystallize enclosed territory.</p>
           </article>
           <article class="howto-card">
-            <h3>2. Competing Output Chutes</h3>
-            <p>Sealing territory &amp; golden <strong>Crystal Nodes</strong> powers your left <strong>Aether Chute</strong> and drains pressure from the rival <strong>Surge Chute</strong>.</p>
+            <h3>2. Balance Output Chutes</h3>
+            <p>Left-side captures feed the <strong>Azure Chute</strong>; right-side captures feed the <strong>Ember Chute</strong>. Avoid overcharging either chute to 100%, and keep them balanced to seal Chambers 2–4!</p>
           </article>
           <article class="howto-card">
             <h3>3. Dodge Resonant Shards</h3>

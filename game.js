@@ -105,7 +105,9 @@ const LEVELS = [
     hazards: { guardian: 2, stationary: 2, rotating: 1, pulsating: 1 },
     shardSpeed: 128,
     nodeCount: 4,
-    surgeRate: 2.2,
+    ambientChuteRate: 0.7,
+    requiresBalance: false,
+    balanceTolerance: 34,
     accentColor: '#9d5cff'
   },
   {
@@ -116,7 +118,9 @@ const LEVELS = [
     hazards: { guardian: 2, stationary: 2, rotating: 2, pulsating: 1 },
     shardSpeed: 150,
     nodeCount: 5,
-    surgeRate: 2.8,
+    ambientChuteRate: 0.9,
+    requiresBalance: true,
+    balanceTolerance: 26,
     accentColor: '#38f2d8'
   },
   {
@@ -127,7 +131,9 @@ const LEVELS = [
     hazards: { guardian: 3, stationary: 2, rotating: 2, pulsating: 2 },
     shardSpeed: 168,
     nodeCount: 6,
-    surgeRate: 3.4,
+    ambientChuteRate: 1.15,
+    requiresBalance: true,
+    balanceTolerance: 24,
     accentColor: '#ff5ea8'
   },
   {
@@ -138,7 +144,9 @@ const LEVELS = [
     hazards: { guardian: 3, stationary: 3, rotating: 2, pulsating: 2 },
     shardSpeed: 184,
     nodeCount: 7,
-    surgeRate: 4.0,
+    ambientChuteRate: 1.35,
+    requiresBalance: true,
+    balanceTolerance: 22,
     accentColor: '#ffd166'
   }
 ];
@@ -257,8 +265,12 @@ function createGameState() {
       invulnTimer: 0
     },
     chutes: {
-      aether: { charge: 12, pulse: 0, flowTimer: 0 },
-      surge: { charge: 18, pulse: 0, flowTimer: 0 }
+      azure: { charge: 34, throughput: 42, efficiency: 95, pulse: 0, flowTimer: 0, unstable: false },
+      ember: { charge: 34, throughput: 42, efficiency: 95, pulse: 0, flowTimer: 0, unstable: false },
+      imbalanceDiff: 0,
+      isBalanced: true,
+      isWarning: false,
+      warningLabel: 'BALANCED'
     },
     shards: [],
     crystalNodes: [],
@@ -304,8 +316,9 @@ const GameStateManager = {
       const level = LEVELS[state.currentLevelIndex];
       dom.pauseChamberName.textContent = `Chamber 0${level.id}: ${level.name}`;
     } else if (state.phase === GAME_STATES.LEVEL_COMPLETE) {
-      dom.summaryCaptured.textContent = `${Math.floor(state.capturedPercent)}%`;
-      dom.summaryAether.textContent = `${Math.floor(state.chutes.aether.charge)}%`;
+      const balancePct = Math.max(0, Math.round(100 - state.chutes.imbalanceDiff));
+      dom.summaryCaptured.textContent = `${state.capturedPercent.toFixed(1)}%`;
+      dom.summaryAether.textContent = `${balancePct}% SYNC`;
       dom.summaryScore.textContent = state.score.toLocaleString();
     } else if (state.phase === GAME_STATES.GAME_OVER || state.phase === GAME_STATES.VICTORY) {
       const isVictory = state.phase === GAME_STATES.VICTORY;
@@ -564,22 +577,32 @@ const LevelManager = {
   },
 
   initChutes(state) {
-    state.chutes.aether = {
-      name: 'Aether Chute',
+    state.chutes.azure = {
+      name: 'Azure Chute',
       x: 52,
       y: CONFIG.CANVAS_HEIGHT / 2,
-      charge: 14,
+      charge: 34,
+      throughput: 42,
+      efficiency: 96,
       pulse: 0,
-      flowTimer: 0
+      flowTimer: 0,
+      unstable: false
     };
-    state.chutes.surge = {
-      name: 'Surge Chute',
+    state.chutes.ember = {
+      name: 'Ember Chute',
       x: CONFIG.CANVAS_WIDTH - 52,
       y: CONFIG.CANVAS_HEIGHT / 2,
-      charge: 16,
+      charge: 34,
+      throughput: 42,
+      efficiency: 96,
       pulse: 0,
-      flowTimer: 0
+      flowTimer: 0,
+      unstable: false
     };
+    state.chutes.imbalanceDiff = 0;
+    state.chutes.isBalanced = true;
+    state.chutes.isWarning = false;
+    state.chutes.warningLabel = 'BALANCED';
   },
 
   spawnCrystalNodes(state, level) {
@@ -1244,28 +1267,68 @@ const UpdateSystem = {
           shard.neutralized = true;
           shard.waves = [];
           state.score += 350;
-          state.chutes.aether.charge = Math.min(100, state.chutes.aether.charge + 10);
+          const targetChute = cell.gx < CONFIG.GRID_COLS / 2 ? state.chutes.azure : state.chutes.ember;
+          const chuteColor = cell.gx < CONFIG.GRID_COLS / 2 ? '#38bdf8' : '#ff9f43';
+          targetChute.charge = Math.min(100, targetChute.charge + 10);
+          targetChute.pulse = 1.0;
           this.spawnColourfulCrystalBurst(state, shard.x, shard.y, 22);
+          this.spawnChuteStream(state, shard.x, shard.y, targetChute, chuteColor, 8);
           this.spawnFloatingText(state, shard.x, shard.y - 10, '+350 SEALED!', PALETTE.nodeGold);
         }
       }
     }
 
-    // 4. Score, Crystal Node enclosure, and Chute energy channeling
+    // 4. Spatial Energy Routing: Left half feeds Azure Chute, Right half feeds Ember Chute
+    let leftCapturedCount = 0;
+    let rightCapturedCount = 0;
+    let leftCentroidX = 0;
+    let leftCentroidY = 0;
+    let rightCentroidX = 0;
+    let rightCentroidY = 0;
+
+    for (let i = 0; i < allNew.length; i++) {
+      const c = allNew[i];
+      if (c.gx < CONFIG.GRID_COLS / 2) {
+        leftCapturedCount++;
+        leftCentroidX += c.gx;
+        leftCentroidY += c.gy;
+      } else {
+        rightCapturedCount++;
+        rightCentroidX += c.gx;
+        rightCentroidY += c.gy;
+      }
+    }
+
     const areaRatio = totalNewCells / state.totalInteriorCells;
     const gainedPercent = areaRatio * 100;
     const comboMult = areaRatio > 0.14 ? 2.0 : areaRatio > 0.06 ? 1.4 : 1.0;
     let gainedScore = Math.round(totalNewCells * 18 * comboMult);
 
-    const aetherBoost = Math.min(34, 4 + areaRatio * 135);
-    state.chutes.aether.charge = Math.min(100, state.chutes.aether.charge + aetherBoost);
-    state.chutes.aether.pulse = 1.0;
+    if (leftCapturedCount > 0) {
+      const leftRatio = leftCapturedCount / state.totalInteriorCells;
+      const azureGain = Math.min(34, 4 + leftRatio * 185);
+      state.chutes.azure.charge = Math.min(100, state.chutes.azure.charge + azureGain);
+      state.chutes.azure.pulse = 1.0;
+      const lPos = LevelManager.gridToWorldCenter(
+        Math.round(leftCentroidX / leftCapturedCount),
+        Math.round(leftCentroidY / leftCapturedCount)
+      );
+      this.spawnChuteStream(state, lPos.x, lPos.y, state.chutes.azure, '#38f2d8', 10);
+    }
 
-    // Capturing on the right flank or large areas siphons pressure from the competing Surge Chute
-    const surgeDrain = 3.5 + (rightSideCount / state.totalInteriorCells) * 65 + areaRatio * 24;
-    state.chutes.surge.charge = Math.max(0, state.chutes.surge.charge - surgeDrain);
+    if (rightCapturedCount > 0) {
+      const rightRatio = rightCapturedCount / state.totalInteriorCells;
+      const emberGain = Math.min(34, 4 + rightRatio * 185);
+      state.chutes.ember.charge = Math.min(100, state.chutes.ember.charge + emberGain);
+      state.chutes.ember.pulse = 1.0;
+      const rPos = LevelManager.gridToWorldCenter(
+        Math.round(rightCentroidX / rightCapturedCount),
+        Math.round(rightCentroidY / rightCapturedCount)
+      );
+      this.spawnChuteStream(state, rPos.x, rPos.y, state.chutes.ember, '#ff9f43', 10);
+    }
 
-    // Check captured crystal nodes
+    // Check captured crystal nodes (route energy to their side's chute)
     let nodesCapturedNow = 0;
     for (let i = 0; i < state.crystalNodes.length; i++) {
       const node = state.crystalNodes[i];
@@ -1273,10 +1336,13 @@ const UpdateSystem = {
         node.captured = true;
         nodesCapturedNow++;
         gainedScore += 450;
-        state.chutes.aether.charge = Math.min(100, state.chutes.aether.charge + 14);
-        state.chutes.surge.charge = Math.max(0, state.chutes.surge.charge - 10);
+        const isLeftNode = node.gx < CONFIG.GRID_COLS / 2;
+        const targetChute = isLeftNode ? state.chutes.azure : state.chutes.ember;
+        const streamColor = isLeftNode ? '#38bdf8' : '#ffb703';
+        targetChute.charge = Math.min(100, targetChute.charge + 14);
+        targetChute.pulse = 1.0;
         this.spawnSparkBurst(state, node.x, node.y, PALETTE.nodeGold, 18);
-        this.spawnChuteStream(state, node.x, node.y, state.chutes.aether, PALETTE.aetherCyan);
+        this.spawnChuteStream(state, node.x, node.y, targetChute, streamColor, 10);
         this.spawnFloatingText(state, node.x, node.y - 12, '+450 NODE!', PALETTE.nodeGold);
       }
     }
@@ -1294,7 +1360,6 @@ const UpdateSystem = {
     const wheelEnergy = BoundaryWheelSystem.getEnergyProfile(state);
     this.spawnCrystalExpansion(state, fxPos.x, fxPos.y, areaRatio, wheelEnergy);
     this.spawnSparkBurst(state, fxPos.x, fxPos.y, wheelEnergy.line, Math.min(32, 10 + enclosedCells.length));
-    this.spawnChuteStream(state, fxPos.x, fxPos.y, state.chutes.aether, PALETTE.aetherCyan);
     const pctLabel = gainedPercent >= 0.1 ? ` (+${gainedPercent.toFixed(1)}%)` : '';
     this.spawnFloatingText(
       state,
@@ -1310,13 +1375,58 @@ const UpdateSystem = {
       AudioSystem.playCapture(areaRatio);
     }
 
-    // 5. Check Level Completion
-    const target = LEVELS[state.currentLevelIndex].targetPercent;
-    if (state.capturedPercent >= target) {
-      const chuteBonus = Math.round(Math.max(0, state.chutes.aether.charge - state.chutes.surge.charge) * 20);
-      state.score += 600 + chuteBonus;
+    // 5. Evaluate Chute Balance & Level Completion Objective
+    this.evaluateChuteBalance(state);
+    this.checkLevelCompletion(state, dom);
+  },
+
+  checkLevelCompletion(state, dom) {
+    if (state.phase !== GAME_STATES.PLAYING) return;
+    const level = LEVELS[state.currentLevelIndex];
+    if (state.capturedPercent < level.targetPercent) return;
+
+    if (!level.requiresBalance || state.chutes.isBalanced) {
+      const balanceBonus = Math.round(Math.max(0, 100 - state.chutes.imbalanceDiff) * 12);
+      state.score += 600 + balanceBonus;
       AudioSystem.playLevelComplete();
       GameStateManager.setState(state, GAME_STATES.LEVEL_COMPLETE, dom);
+    }
+  },
+
+  evaluateChuteBalance(state) {
+    const level = LEVELS[state.currentLevelIndex];
+    const az = state.chutes.azure;
+    const em = state.chutes.ember;
+
+    const diff = az.charge - em.charge;
+    const absDiff = Math.abs(diff);
+    state.chutes.imbalanceDiff = absDiff;
+
+    const computeEfficiency = (chute) => {
+      let eff = 100 - absDiff * 0.85;
+      if (chute.charge < 20) eff -= (20 - chute.charge) * 1.4;
+      if (chute.charge > 80) eff -= (chute.charge - 80) * 2.1;
+      return Math.max(15, Math.min(100, Math.round(eff)));
+    };
+
+    az.efficiency = computeEfficiency(az);
+    em.efficiency = computeEfficiency(em);
+    az.throughput = Math.round((az.charge * 0.95) * (az.efficiency / 100));
+    em.throughput = Math.round((em.charge * 0.95) * (em.efficiency / 100));
+
+    az.unstable = az.charge >= 84;
+    em.unstable = em.charge >= 84;
+
+    const overThreshold = az.unstable || em.unstable;
+    state.chutes.isBalanced = absDiff <= level.balanceTolerance && !overThreshold;
+    state.chutes.isWarning = !state.chutes.isBalanced;
+
+    if (overThreshold) {
+      state.chutes.warningLabel = az.charge >= em.charge ? 'AZURE OVERLOAD' : 'EMBER OVERLOAD';
+    } else if (absDiff > level.balanceTolerance) {
+      state.chutes.warningLabel = diff > 0 ? 'FEED EMBER ▶' : '◀ FEED AZURE';
+    } else {
+      state.chutes.warningLabel = 'BALANCED';
     }
   },
 
@@ -1459,37 +1569,76 @@ const UpdateSystem = {
 
   updateChutes(state, dt, dom) {
     const level = LEVELS[state.currentLevelIndex];
-    const unclaimedRatio = 1 - state.capturedPercent / 100;
+    const az = state.chutes.azure;
+    const em = state.chutes.ember;
 
-    // Competing Surge Chute draws energy from remaining unclaimed cavern space
-    const surgeGain = level.surgeRate * (0.45 + unclaimedRatio * 0.85) * dt;
-    state.chutes.surge.charge = Math.min(100, state.chutes.surge.charge + surgeGain);
+    // Calculate captured ratio on left vs right halves of the arena
+    const midX = Math.floor(CONFIG.GRID_COLS / 2);
+    let leftCaptured = 0;
+    let rightCaptured = 0;
+    const halfTotal = state.totalInteriorCells * 0.5;
+    for (let y = 1; y < CONFIG.GRID_ROWS - 1; y++) {
+      for (let x = 1; x < CONFIG.GRID_COLS - 1; x++) {
+        if (state.grid[LevelManager.gridIndex(x, y)] === CELL_TYPE.CAPTURED) {
+          if (x < midX) leftCaptured++;
+          else rightCaptured++;
+        }
+      }
+    }
 
-    // Smoothly decay visual pulses
-    state.chutes.aether.pulse = Math.max(0, state.chutes.aether.pulse - dt * 1.8);
-    state.chutes.surge.pulse = Math.max(0, state.chutes.surge.pulse - dt * 1.8);
+    const leftRatio = leftCaptured / halfTotal;
+    const rightRatio = rightCaptured / halfTotal;
 
-    // Ambient energy particles drawn into competing Surge Chute
-    state.chutes.surge.flowTimer += dt;
-    if (state.chutes.surge.flowTimer > 0.28) {
-      state.chutes.surge.flowTimer = 0;
-      const sy = CONFIG.ARENA_Y + 60 + Math.random() * (CONFIG.ARENA_HEIGHT - 120);
+    // Captured territory generates steady energy into its corresponding chute,
+    // while each chute continuously outputs energy (preventing permanent soft-lock)
+    const azIn = level.ambientChuteRate * (0.4 + leftRatio * 2.1);
+    const emIn = level.ambientChuteRate * (0.4 + rightRatio * 2.1);
+    const azOut = 0.7 + (az.charge / 100) * 3.1;
+    const emOut = 0.7 + (em.charge / 100) * 3.1;
+
+    az.charge = Math.max(8, Math.min(100, az.charge + (azIn - azOut) * dt));
+    em.charge = Math.max(8, Math.min(100, em.charge + (emIn - emOut) * dt));
+
+    az.pulse = Math.max(0, az.pulse - dt * 1.8);
+    em.pulse = Math.max(0, em.pulse - dt * 1.8);
+
+    // Colourful ambient energy particles flowing into Azure & Ember chutes
+    az.flowTimer += dt;
+    if (az.flowTimer > 0.34) {
+      az.flowTimer = 0;
+      const ay = CONFIG.ARENA_Y + 60 + Math.random() * (CONFIG.ARENA_HEIGHT - 120);
+      this.spawnChuteStream(state, CONFIG.ARENA_X + 32, ay, az, az.unstable ? '#ff3b8d' : '#38f2d8', 3);
+    }
+
+    em.flowTimer += dt;
+    if (em.flowTimer > 0.34) {
+      em.flowTimer = 0;
+      const ey = CONFIG.ARENA_Y + 60 + Math.random() * (CONFIG.ARENA_HEIGHT - 120);
       this.spawnChuteStream(
         state,
-        CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - 40,
-        sy,
-        state.chutes.surge,
-        PALETTE.surgeRose,
+        CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - 32,
+        ey,
+        em,
+        em.unstable ? '#ff2e88' : '#ffb703',
         3
       );
     }
 
-    // If Surge Chute reaches 100%, trigger a Cavern Surge overload hit
-    if (state.chutes.surge.charge >= 100) {
-      state.chutes.surge.charge = 46;
-      state.chutes.surge.pulse = 1.0;
-      this.handlePlayerHit(state, dom, 'Surge Chute Overload!');
+    // Instability check: if either chute receives too much energy (100%), system destabilizes!
+    if (az.charge >= 100) {
+      az.charge = 58;
+      az.pulse = 1.0;
+      this.spawnColourfulCrystalBurst(state, az.x + 30, az.y, 24);
+      this.handlePlayerHit(state, dom, 'Azure Chute Unstable!');
+    } else if (em.charge >= 100) {
+      em.charge = 58;
+      em.pulse = 1.0;
+      this.spawnColourfulCrystalBurst(state, em.x - 30, em.y, 24);
+      this.handlePlayerHit(state, dom, 'Ember Chute Unstable!');
     }
+
+    this.evaluateChuteBalance(state);
+    this.checkLevelCompletion(state, dom);
   },
 
   spawnColourfulCrystalBurst(state, x, y, count = 28) {
@@ -1748,11 +1897,12 @@ const BoundaryWheelSystem = {
   },
 
   getEnergyProfile(state) {
-    const aether = state.chutes.aether.charge;
-    const surge = state.chutes.surge.charge;
-    if (aether >= 82 || surge >= 75) return this.ENERGY_TIERS.prism;
-    if (aether >= 52) return this.ENERGY_TIERS.solar;
-    if (aether >= 26) return this.ENERGY_TIERS.harmonic;
+    const az = state.chutes.azure.charge;
+    const em = state.chutes.ember.charge;
+    const avg = (az + em) * 0.5;
+    if (az >= 84 || em >= 84 || state.chutes.imbalanceDiff > 32) return this.ENERGY_TIERS.prism;
+    if (avg >= 55) return this.ENERGY_TIERS.solar;
+    if (avg >= 38) return this.ENERGY_TIERS.harmonic;
     return this.ENERGY_TIERS.calm;
   }
 };
