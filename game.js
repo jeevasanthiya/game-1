@@ -226,11 +226,17 @@ function createGameState() {
       px: 0,
       py: 0,
       dir: { dx: 1, dy: 0 },
+      visualHeading: 0,
       moving: false,
       moveProgress: 0,
       isTrailing: false,
       safeAnchor: { gx: Math.floor(CONFIG.GRID_COLS / 2), gy: 0 },
       wheelAngle: 0,
+      innerAngle: 0,
+      movePulse: 0,
+      snapPulse: 0,
+      sparkTimer: 0,
+      wakePoints: [],
       invulnTimer: 0
     },
     chutes: {
@@ -319,18 +325,27 @@ const DIRECTIONS = {
 const KEY_TO_DIR = {
   ArrowUp: 'up',
   KeyW: 'up',
+  w: 'up',
   ArrowDown: 'down',
   KeyS: 'down',
+  s: 'down',
   ArrowLeft: 'left',
   KeyA: 'left',
+  a: 'left',
   ArrowRight: 'right',
-  KeyD: 'right'
+  KeyD: 'right',
+  d: 'right'
 };
 
 const InputHandler = {
   heldStack: [],
   bufferedDir: null,
+  bufferExpireAt: 0,
   virtualDir: null,
+
+  resolveKeyDir(e) {
+    return KEY_TO_DIR[e.code] || KEY_TO_DIR[e.key && e.key.toLowerCase()] || null;
+  },
 
   init(onPauseToggle, onAudioToggle) {
     window.addEventListener('keydown', (e) => {
@@ -345,15 +360,17 @@ const InputHandler = {
         return;
       }
 
-      const dirName = KEY_TO_DIR[e.code];
+      const dirName = this.resolveKeyDir(e);
       if (dirName) {
         e.preventDefault();
-        this.handleDirectionPress(dirName);
+        if (!e.repeat) {
+          this.handleDirectionPress(dirName);
+        }
       }
     });
 
     window.addEventListener('keyup', (e) => {
-      const dirName = KEY_TO_DIR[e.code];
+      const dirName = this.resolveKeyDir(e);
       if (dirName) {
         this.handleDirectionRelease(dirName);
       }
@@ -371,6 +388,7 @@ const InputHandler = {
         e.preventDefault();
         this.virtualDir = dirName;
         this.bufferedDir = dirName;
+        this.bufferExpireAt = performance.now() + 260;
       };
       const end = (e) => {
         e.preventDefault();
@@ -387,14 +405,25 @@ const InputHandler = {
   },
 
   handleDirectionPress(dirName) {
-    if (!this.heldStack.includes(dirName)) {
-      this.heldStack.push(dirName);
-    }
+    // Move newly pressed direction to the top of the held stack for crisp priority
+    this.heldStack = this.heldStack.filter((d) => d !== dirName);
+    this.heldStack.push(dirName);
     this.bufferedDir = dirName;
+    this.bufferExpireAt = performance.now() + 240;
   },
 
   handleDirectionRelease(dirName) {
     this.heldStack = this.heldStack.filter((d) => d !== dirName);
+  },
+
+  peekHeldDirection() {
+    if (this.virtualDir) {
+      return DIRECTIONS[this.virtualDir];
+    }
+    if (this.heldStack.length > 0) {
+      return DIRECTIONS[this.heldStack[this.heldStack.length - 1]];
+    }
+    return null;
   },
 
   getDesiredDirection() {
@@ -406,17 +435,19 @@ const InputHandler = {
       this.bufferedDir = null;
       return DIRECTIONS[latest];
     }
-    if (this.bufferedDir) {
+    if (this.bufferedDir && performance.now() <= this.bufferExpireAt) {
       const dir = DIRECTIONS[this.bufferedDir];
       this.bufferedDir = null;
       return dir;
     }
+    this.bufferedDir = null;
     return null;
   },
 
   reset() {
     this.heldStack = [];
     this.bufferedDir = null;
+    this.bufferExpireAt = 0;
     this.virtualDir = null;
   }
 };
@@ -496,10 +527,17 @@ const LevelManager = {
       px: world.x,
       py: world.y,
       dir: { dx: 1, dy: 0 },
+      visualHeading: 0,
       moving: false,
       moveProgress: 0,
       isTrailing: false,
       safeAnchor: { gx: startX, gy: startY },
+      wheelAngle: 0,
+      innerAngle: 0,
+      movePulse: 0,
+      snapPulse: 0.6,
+      sparkTimer: 0,
+      wakePoints: [],
       invulnTimer: 0
     });
   },
@@ -778,9 +816,37 @@ const UpdateSystem = {
     return state.grid[LevelManager.gridIndex(gx, gy)] !== CELL_TYPE.TRAIL;
   },
 
+  lerpAngle(current, target, t) {
+    let diff = target - current;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return current + diff * t;
+  },
+
   updatePlayerWheel(state, dt, dom) {
     const player = state.player;
-    player.wheelAngle += dt * (player.isTrailing ? 7.5 : 3.2);
+    const spinSign = (player.dir.dx + player.dir.dy) >= 0 ? 1 : -1;
+    const baseSpin = player.moving ? (player.isTrailing ? 9.2 : 6.4) : 1.6;
+    player.wheelAngle += dt * baseSpin * spinSign;
+    player.innerAngle -= dt * baseSpin * 1.45 * spinSign;
+
+    // Smoothly pivot directional pointer toward logical heading
+    const targetHeading = Math.atan2(player.dir.dy, player.dir.dx);
+    player.visualHeading = this.lerpAngle(player.visualHeading, targetHeading, Math.min(1, dt * 22));
+
+    // Decay snap & movement animation pulses
+    player.snapPulse = Math.max(0, player.snapPulse - dt * 2.8);
+    player.movePulse = player.moving
+      ? Math.min(1, player.movePulse + dt * 6)
+      : Math.max(0, player.movePulse - dt * 5);
+
+    // Update glowing player motion wake
+    for (let i = player.wakePoints.length - 1; i >= 0; i--) {
+      player.wakePoints[i].life -= dt;
+      if (player.wakePoints[i].life <= 0) {
+        player.wakePoints.splice(i, 1);
+      }
+    }
 
     if (!player.moving) {
       const desired = InputHandler.getDesiredDirection();
@@ -789,9 +855,29 @@ const UpdateSystem = {
         const ny = player.gy + desired.dy;
         if (this.canStepTo(state, nx, ny)) {
           this.beginStep(state, desired);
+        } else {
+          // Blocked at arena boundary or trail: keep snapped inside arena
+          player.dir = { dx: desired.dx, dy: desired.dy };
+          player.snapPulse = 0.55;
         }
       }
       return;
+    }
+
+    // Allow responsive mid-step 180-degree reversal when gliding safely on captured borders
+    if (!player.isTrailing) {
+      const held = InputHandler.peekHeldDirection();
+      if (held && held.dx === -player.dir.dx && held.dy === -player.dir.dy) {
+        const oldGx = player.gx;
+        const oldGy = player.gy;
+        player.gx = player.targetGx;
+        player.gy = player.targetGy;
+        player.targetGx = oldGx;
+        player.targetGy = oldGy;
+        player.dir = { dx: held.dx, dy: held.dy };
+        player.moveProgress = Math.max(0, 1 - player.moveProgress);
+        player.snapPulse = 0.5;
+      }
     }
 
     player.moveProgress += CONFIG.PLAYER_SPEED_CELLS * state.settings.speedMultiplier * dt;
@@ -799,8 +885,8 @@ const UpdateSystem = {
     while (player.moveProgress >= 1) {
       const prevGx = player.gx;
       const prevGy = player.gy;
-      player.gx = player.targetGx;
-      player.gy = player.targetGy;
+      player.gx = Math.max(0, Math.min(CONFIG.GRID_COLS - 1, player.targetGx));
+      player.gy = Math.max(0, Math.min(CONFIG.GRID_ROWS - 1, player.targetGy));
       player.moveProgress -= 1;
 
       const arrivedIdx = LevelManager.gridIndex(player.gx, player.gy);
@@ -810,12 +896,14 @@ const UpdateSystem = {
         if (!player.isTrailing) {
           player.isTrailing = true;
           player.safeAnchor = { gx: prevGx, gy: prevGy };
+          player.snapPulse = 0.9;
         }
         state.grid[arrivedIdx] = CELL_TYPE.TRAIL;
         state.trailCells.push({ gx: player.gx, gy: player.gy });
         AudioSystem.playTrailStep();
       } else if (arrivedType === CELL_TYPE.CAPTURED && player.isTrailing) {
         player.isTrailing = false;
+        player.snapPulse = 1.0;
         this.completeTrailCapture(state, dom);
         if (state.phase !== GAME_STATES.PLAYING) {
           player.moving = false;
@@ -824,27 +912,31 @@ const UpdateSystem = {
         }
       }
 
-      // Decide next cell
+      // Decide next grid step with input buffering and strict arena clamping
       const desired = InputHandler.getDesiredDirection();
       let nextDir = null;
 
       if (desired && this.canStepTo(state, player.gx + desired.dx, player.gy + desired.dy)) {
+        if (desired.dx !== player.dir.dx || desired.dy !== player.dir.dy) {
+          player.snapPulse = 0.7;
+        }
         nextDir = desired;
       } else if (
         player.isTrailing &&
         this.canStepTo(state, player.gx + player.dir.dx, player.gy + player.dir.dy)
       ) {
-        // Keep moving forward automatically while carving a trail if no turn key is held
         nextDir = player.dir;
       } else if (desired === null && arrivedType === CELL_TYPE.CAPTURED) {
         player.moving = false;
         player.moveProgress = 0;
+        player.snapPulse = 0.55;
         break;
       } else if (desired && this.canStepTo(state, player.gx + player.dir.dx, player.gy + player.dir.dy)) {
         nextDir = player.dir;
       } else {
         player.moving = false;
         player.moveProgress = 0;
+        player.snapPulse = 0.55;
         break;
       }
 
@@ -856,17 +948,53 @@ const UpdateSystem = {
       const to = LevelManager.gridToWorldCenter(player.targetGx, player.targetGy);
       player.px = from.x + (to.x - from.x) * player.moveProgress;
       player.py = from.y + (to.y - from.y) * player.moveProgress;
+
+      // Record glowing motion wake point & emit occasional crystal sparkles
+      player.wakePoints.push({ x: player.px, y: player.py, life: 0.24, maxLife: 0.24 });
+      if (player.wakePoints.length > 22) {
+        player.wakePoints.shift();
+      }
+      player.sparkTimer += dt;
+      if (player.sparkTimer > 0.045) {
+        player.sparkTimer = 0;
+        state.particles.push({
+          x: player.px - player.dir.dx * 6 + (Math.random() - 0.5) * 6,
+          y: player.py - player.dir.dy * 6 + (Math.random() - 0.5) * 6,
+          vx: -player.dir.dx * 24 + (Math.random() - 0.5) * 20,
+          vy: -player.dir.dy * 24 + (Math.random() - 0.5) * 20,
+          life: 0.28,
+          maxLife: 0.28,
+          size: 1.6 + Math.random() * 1.4,
+          color: player.isTrailing ? PALETTE.nodeGold : PALETTE.aetherCyan
+        });
+      }
     } else {
+      // Exact grid snap when stationary
       player.px = from.x;
       player.py = from.y;
     }
+
+    // Hard safety clamp inside arena bounds
+    const minPx = CONFIG.ARENA_X + CONFIG.CELL_SIZE * 0.5;
+    const maxPx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH - CONFIG.CELL_SIZE * 0.5;
+    const minPy = CONFIG.ARENA_Y + CONFIG.CELL_SIZE * 0.5;
+    const maxPy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT - CONFIG.CELL_SIZE * 0.5;
+    player.px = Math.max(minPx, Math.min(maxPx, player.px));
+    player.py = Math.max(minPy, Math.min(maxPy, player.py));
   },
 
   beginStep(state, dir, carryProgress = 0) {
     const player = state.player;
+    const nextGx = Math.max(0, Math.min(CONFIG.GRID_COLS - 1, player.gx + dir.dx));
+    const nextGy = Math.max(0, Math.min(CONFIG.GRID_ROWS - 1, player.gy + dir.dy));
+    if (nextGx === player.gx && nextGy === player.gy) {
+      player.moving = false;
+      player.moveProgress = 0;
+      return;
+    }
     player.dir = { dx: dir.dx, dy: dir.dy };
-    player.targetGx = player.gx + dir.dx;
-    player.targetGy = player.gy + dir.dy;
+    player.targetGx = nextGx;
+    player.targetGy = nextGy;
     player.moving = true;
     player.moveProgress = carryProgress;
   },
@@ -1130,6 +1258,8 @@ const UpdateSystem = {
     player.moving = false;
     player.moveProgress = 0;
     player.isTrailing = false;
+    player.wakePoints = [];
+    player.snapPulse = 0.8;
     player.invulnTimer = CONFIG.INVULNERABLE_TIME;
     const anchorPos = LevelManager.gridToWorldCenter(player.gx, player.gy);
     player.px = anchorPos.x;
@@ -1979,26 +2109,79 @@ const RenderSystem = {
       return;
     }
 
+    // 1. Subtle grid-snap reticle on the current snapped cell
+    const snapCellX = CONFIG.ARENA_X + p.gx * CONFIG.CELL_SIZE;
+    const snapCellY = CONFIG.ARENA_Y + p.gy * CONFIG.CELL_SIZE;
+    ctx.save();
+    ctx.strokeStyle = p.isTrailing ? 'rgba(255, 209, 102, 0.55)' : 'rgba(111, 255, 233, 0.45)';
+    ctx.lineWidth = 1.4;
+    this.drawRoundedTilePath(ctx, snapCellX + 1, snapCellY + 1, CONFIG.CELL_SIZE - 2, CONFIG.CELL_SIZE - 2, 3);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Glowing player motion wake trail
+    if (p.wakePoints.length > 1) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 1; i < p.wakePoints.length; i++) {
+        const a = p.wakePoints[i - 1];
+        const b = p.wakePoints[i];
+        const ratio = Math.max(0, b.life / b.maxLife);
+        ctx.strokeStyle = p.isTrailing
+          ? `rgba(255, 209, 102, ${ratio * 0.65})`
+          : `rgba(56, 242, 216, ${ratio * 0.58})`;
+        ctx.lineWidth = 2 + ratio * 7;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(p.px, p.py);
 
+    // 3. Expanding grid-snap pulse ring on turns & stops
+    if (p.snapPulse > 0) {
+      ctx.save();
+      ctx.strokeStyle = p.isTrailing ? PALETTE.nodeGold : PALETTE.aetherCyan;
+      ctx.globalAlpha = p.snapPulse * 0.65;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12 + (1 - p.snapPulse) * 14, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Subtle movement scale breathing
+    const scale = 1 + p.movePulse * 0.08 + p.snapPulse * 0.08;
+    ctx.scale(scale, scale);
+
     // Outer aura halo
-    const auraColor = p.isTrailing ? '#ffffff' : PALETTE.wheelOuter;
-    ctx.shadowColor = PALETTE.aetherCyan;
-    ctx.shadowBlur = p.isTrailing ? 22 : 14;
+    const auraColor = p.isTrailing ? '#fff5c0' : PALETTE.wheelOuter;
+    ctx.shadowColor = p.isTrailing ? PALETTE.nodeGold : PALETTE.aetherCyan;
+    ctx.shadowBlur = p.isTrailing ? 22 : 15;
 
-    // Outer wheel ring
-    ctx.strokeStyle = auraColor;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 0, 12, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Rotating crystalline spokes
+    // Rotating faceted octagonal crystal wheel bezel
     ctx.save();
     ctx.rotate(p.wheelAngle);
-    ctx.strokeStyle = PALETTE.aetherCyan;
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = auraColor;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const r = 12.2;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // 6 crystalline spokes
+    ctx.strokeStyle = p.isTrailing ? PALETTE.nodeGold : PALETTE.aetherCyan;
+    ctx.lineWidth = 1.8;
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI) / 3;
       ctx.beginPath();
@@ -2006,22 +2189,36 @@ const RenderSystem = {
       ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
       ctx.stroke();
     }
+    ctx.restore();
 
-    // Inner prism core
-    ctx.fillStyle = p.isTrailing ? '#ffeb99' : PALETTE.wheelInner;
+    // Counter-rotating inner crystal star prism
+    ctx.save();
+    ctx.rotate(p.innerAngle);
+    ctx.fillStyle = p.isTrailing ? '#fde68a' : '#c4b5fd';
     ctx.beginPath();
-    ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      const r = i % 2 === 0 ? 7.2 : 3.8;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Directional heading chevron
-    const headingAngle = Math.atan2(p.dir.dy, p.dir.dx);
-    ctx.rotate(headingAngle);
+    // Smoothly pivoted directional crystal chevron
+    ctx.rotate(p.visualHeading);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(16, 0);
-    ctx.lineTo(10, -4);
-    ctx.lineTo(10, 4);
+    ctx.moveTo(17, 0);
+    ctx.lineTo(10.5, -4.4);
+    ctx.lineTo(12, 0);
+    ctx.lineTo(10.5, 4.4);
     ctx.closePath();
     ctx.fill();
 
