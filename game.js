@@ -270,27 +270,42 @@ const LEVELS = [
   },
   {
     id: 5,
-    name: 'Obsidian Prism Vault',
-    gridCols: 60,
-    gridRows: 38,
-    targetPercent: 78,
+    name: 'Ruby Inferno',
+    gridCols: 58,
+    gridRows: 36,
+    targetPercent: 60,
     shardCount: 9,
-    hazards: { guardian: 2, stationary: 3, rotating: 2, pulsating: 2 },
-    shardSpeed: 172,
+    hazards: { guardian: 3, stationary: 2, rotating: 2, pulsating: 2 },
+    shardSpeed: 194,
     nodeCount: 6,
-    ambientChuteRate: 1.18,
+    ambientChuteRate: 1.24,
     requiresBalance: true,
-    balanceTolerance: 18,
-    objective: { type: 'seal_hazards', minSealed: 2, label: 'Capture 78%, balance chutes, & seal 2 Shards' },
-    accentColor: '#d946ef',
+    balanceTolerance: 15,
+    unstableChutes: true,
+    smallerSafeZones: true,
+    hasHazardSurges: true,
+    layout: 'ruby_inferno',
+    objective: {
+      type: 'multi',
+      minArrays: 3,
+      minCollected: 3,
+      minSealed: 1,
+      label: 'Capture 60%, tight balance (±15%), 3 Arrays, 3 Crystals & 1 Sealed Shard'
+    },
+    accentColor: '#fb7185',
     environment: {
-      bgInner: '#291c66',
-      bgMid: '#161242',
-      bgOuter: '#0a0926',
-      poolColors: ['rgba(217, 70, 239, 0.24)', 'rgba(139, 92, 246, 0.22)', 'rgba(56, 242, 216, 0.16)', 'rgba(244, 114, 182, 0.16)'],
-      unclaimedA: '#191a4a',
-      unclaimedB: '#202159',
-      crystalHues: ['#d946ef', '#8b5cf6', '#38f2d8', '#f472b6']
+      bgInner: '#5c1414',
+      bgMid: '#3a0b12',
+      bgOuter: '#1c050a',
+      poolColors: [
+        'rgba(239, 68, 68, 0.30)',
+        'rgba(249, 115, 22, 0.25)',
+        'rgba(245, 158, 11, 0.22)',
+        'rgba(244, 63, 94, 0.18)'
+      ],
+      unclaimedA: '#2b0b12',
+      unclaimedB: '#380e16',
+      crystalHues: ['#ef4444', '#f97316', '#f59e0b', '#fbbf24']
     }
   },
   {
@@ -498,9 +513,15 @@ function createGameState() {
       waveDampenTimer: 0,
       pressureMod: 1.0,
       pressureTimer: 0,
-      pressureLabel: ''
+      pressureLabel: '',
+      scorchHeat: 0
     },
     collectibleRespawnTimer: 0,
+    hazardSurge: {
+      timer: 8.5,
+      activeTimer: 0,
+      warningTimer: 0
+    },
     chutes: {
       azure: { charge: 34, throughput: 42, efficiency: 95, pulse: 0, flowTimer: 0, unstable: false },
       ember: { charge: 34, throughput: 42, efficiency: 95, pulse: 0, flowTimer: 0, unstable: false },
@@ -782,6 +803,15 @@ const LevelManager = {
     return gy * CONFIG.GRID_COLS + gx;
   },
 
+  isSafeSanctuaryRimTile(gx, gy) {
+    const midX = Math.floor(CONFIG.GRID_COLS / 2);
+    const midY = Math.floor(CONFIG.GRID_ROWS / 2);
+    const inCorner = (gx <= 4 || gx >= CONFIG.GRID_COLS - 5) && (gy <= 3 || gy >= CONFIG.GRID_ROWS - 4);
+    const inTopBotPad = Math.abs(gx - midX) <= 4 && (gy === 0 || gy === CONFIG.GRID_ROWS - 1);
+    const inSidePad = Math.abs(gy - midY) <= 3 && (gx === 0 || gx === CONFIG.GRID_COLS - 1);
+    return inCorner || inTopBotPad || inSidePad;
+  },
+
   gridToWorldCenter(gx, gy) {
     return {
       x: CONFIG.ARENA_X + gx * CONFIG.CELL_SIZE + CONFIG.CELL_SIZE * 0.5,
@@ -813,6 +843,7 @@ const LevelManager = {
     state.levelStats = { collectedCount: 0, sealedHazardsCount: 0 };
     state.tutorial = { hasMoved: false, hasStartedTrail: false, hasCapturedOnce: false };
     state.completingTimer = 0;
+    state.hazardSurge = { timer: 8.5, activeTimer: 0, warningTimer: 0 };
 
     this.initGrid(state, level);
     this.resetPlayer(state);
@@ -917,7 +948,8 @@ const LevelManager = {
       waveDampenTimer: 0,
       pressureMod: 1.0,
       pressureTimer: 0,
-      pressureLabel: ''
+      pressureLabel: '',
+      scorchHeat: 0
     });
     state.collectibleRespawnTimer = 0;
   },
@@ -1206,20 +1238,22 @@ const LevelManager = {
     const hues = (level && level.environment && level.environment.crystalHues) || ['#5ef7e2', '#b78cff'];
     const isEmerald = Boolean(level && level.layout === 'emerald_resonance');
     const isSapphire = Boolean(level && level.layout === 'sapphire_pressure');
-    const count = isSapphire ? 64 : isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
+    const isRuby = Boolean(level && level.layout === 'ruby_inferno');
+    const count = isRuby ? 72 : isSapphire ? 64 : isEmerald ? 70 : (level && level.isTutorial ? 56 : 42);
     state.ambientMotes = [];
     for (let i = 0; i < count; i++) {
       state.ambientMotes.push({
         x: Math.random() * CONFIG.CANVAS_WIDTH,
         y: Math.random() * CONFIG.CANVAS_HEIGHT,
-        r: isSapphire ? 2.2 + Math.random() * 4.4 : (isEmerald ? 1.3 : 1.0) + Math.random() * 2.3,
-        vx: (Math.random() - 0.5) * (isSapphire ? 10 : 14),
-        vy: isSapphire ? -14 - Math.random() * 20 : -6 - Math.random() * 12,
-        alpha: (isEmerald || isSapphire ? 0.34 : 0.25) + Math.random() * 0.55,
+        r: isSapphire ? 2.2 + Math.random() * 4.4 : (isEmerald || isRuby ? 1.3 : 1.0) + Math.random() * 2.3,
+        vx: (Math.random() - 0.5) * (isRuby ? 22 : isSapphire ? 10 : 14),
+        vy: isRuby ? -16 - Math.random() * 22 : isSapphire ? -14 - Math.random() * 20 : -6 - Math.random() * 12,
+        alpha: (isEmerald || isSapphire || isRuby ? 0.36 : 0.25) + Math.random() * 0.55,
         phase: Math.random() * Math.PI * 2,
-        glow: isEmerald && i % 2 === 0,
+        glow: (isEmerald || isRuby) && i % 2 === 0,
         isBubble: isSapphire,
-        hue: hues[i % hues.length]
+        isSpark: isRuby,
+        hue: isRuby ? (i % 2 === 0 ? '#fbbf24' : '#fb923c') : hues[i % hues.length]
       });
     }
   },
@@ -1479,6 +1513,8 @@ const UpdateSystem = {
     }
 
     this.updatePressureZones(state, dt);
+    this.updateHazardSurge(state, dt);
+    this.updateScorchedRimHeat(state, dt, dom);
     this.updatePlayerWheel(state, dt, dom);
     this.updateCollectibles(state, dt);
     this.updateShards(state, dt);
@@ -1944,6 +1980,19 @@ const UpdateSystem = {
     if (obj.type === 'seal_hazards' && state.levelStats.sealedHazardsCount < obj.minSealed) {
       return `SEAL ANCHORED SHARDS (${state.levelStats.sealedHazardsCount}/${obj.minSealed})`;
     }
+    if (obj.type === 'multi') {
+      const pending = [];
+      if (state.activeArrayCount < obj.minArrays) {
+        pending.push(`ARRAYS ${state.activeArrayCount}/${obj.minArrays}`);
+      }
+      if (state.levelStats.collectedCount < obj.minCollected) {
+        pending.push(`CRYSTALS ${state.levelStats.collectedCount}/${obj.minCollected}`);
+      }
+      if (state.levelStats.sealedHazardsCount < obj.minSealed) {
+        pending.push(`SEAL ${state.levelStats.sealedHazardsCount}/${obj.minSealed}`);
+      }
+      if (pending.length > 0) return pending.join(' • ');
+    }
     return null;
   },
 
@@ -2167,12 +2216,14 @@ const UpdateSystem = {
   updateShards(state, dt) {
     const level = LEVELS[state.currentLevelIndex];
     const isResonantWaveLevel = Boolean(level && level.resonantWavesAffectDrawing);
-    const slowFactor = 1 - state.activeArrayCount * 0.06;
+    const surgeActive = Boolean(level && level.hasHazardSurges && state.hazardSurge.activeTimer > 0);
+    const surgeMul = surgeActive ? 1.5 : 1.0;
+    const slowFactor = (1 - state.activeArrayCount * 0.06) * surgeMul;
     for (let i = 0; i < state.shards.length; i++) {
       const shard = state.shards[i];
       if (shard.neutralized) continue;
 
-      shard.phaseTimer -= dt;
+      shard.phaseTimer -= dt * surgeMul;
 
       if (shard.type === HAZARD_TYPE.GUARDIAN) {
         // Guardians warn on spawn before moving & turning dangerous, then patrol continuously
@@ -2309,8 +2360,13 @@ const UpdateSystem = {
 
     // Captured territory generates steady energy into its corresponding chute,
     // while each chute continuously outputs energy (preventing permanent soft-lock)
-    const azIn = level.ambientChuteRate * (0.4 + leftRatio * 2.1);
-    const emIn = level.ambientChuteRate * (0.4 + rightRatio * 2.1);
+    let azIn = level.ambientChuteRate * (0.4 + leftRatio * 2.1);
+    let emIn = level.ambientChuteRate * (0.4 + rightRatio * 2.1);
+    if (level && level.unstableChutes) {
+      const flux = Math.sin(state.elapsedTime * 1.45) * 1.65;
+      azIn += Math.max(0, flux);
+      emIn += Math.max(0, -flux);
+    }
     const azOut = 0.7 + (az.charge / 100) * 3.1;
     const emOut = 0.7 + (em.charge / 100) * 3.1;
 
@@ -2555,6 +2611,63 @@ const UpdateSystem = {
       if (ft.life <= 0) {
         state.floatingTexts.splice(i, 1);
       }
+    }
+  },
+
+  updateHazardSurge(state, dt) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || !level.hasHazardSurges) return;
+
+    const hs = state.hazardSurge;
+    if (hs.activeTimer > 0) {
+      hs.activeTimer = Math.max(0, hs.activeTimer - dt);
+      return;
+    }
+
+    hs.timer -= dt;
+    hs.warningTimer = hs.timer <= 1.8 && hs.timer > 0 ? hs.timer : 0;
+
+    if (hs.timer <= 0) {
+      hs.activeTimer = 3.8;
+      hs.warningTimer = 0;
+      hs.timer = 11.0;
+      AudioSystem.playTone(185, 0.28, 'sawtooth', 0.05, 310);
+      const cx = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
+      const cy = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
+      this.spawnFloatingText(state, cx, CONFIG.ARENA_Y + 46, 'INFERNO HAZARD SURGE! (1.5x SPEED)', '#fb923c');
+      for (let i = 0; i < state.shards.length; i++) {
+        const s = state.shards[i];
+        if (!s.neutralized) {
+          this.spawnSparkBurst(state, s.x, s.y, '#fbbf24', 10);
+        }
+      }
+    }
+  },
+
+  updateScorchedRimHeat(state, dt, dom) {
+    const level = LEVELS[state.currentLevelIndex];
+    const player = state.player;
+    if (!level || !level.smallerSafeZones) {
+      player.scorchHeat = 0;
+      return;
+    }
+
+    const isBorder =
+      player.gx === 0 ||
+      player.gx === CONFIG.GRID_COLS - 1 ||
+      player.gy === 0 ||
+      player.gy === CONFIG.GRID_ROWS - 1;
+    const onScorchedRim =
+      !player.isTrailing && isBorder && !LevelManager.isSafeSanctuaryRimTile(player.gx, player.gy);
+
+    if (onScorchedRim && player.invulnTimer <= 0 && player.prismShieldTimer <= 0) {
+      player.scorchHeat += (player.moving ? 0.25 : 0.85) * dt;
+      if (player.scorchHeat >= 1.8) {
+        player.scorchHeat = 0;
+        this.handlePlayerHit(state, dom, 'Scorched Lava Rim Overheat!');
+      }
+    } else {
+      player.scorchHeat = Math.max(0, player.scorchHeat - 1.45 * dt);
     }
   },
 
@@ -2930,13 +3043,14 @@ const RenderSystem = {
 
         if (type === CELL_TYPE.CAPTURED) {
           if (isBorder) {
-            // SAFE AREA: Luminous turquoise sanctuary border tiles with rounded corners
+            const scorched = level && level.smallerSafeZones && !LevelManager.isSafeSanctuaryRimTile(x, y);
+            // SAFE AREA vs SCORCHED LAVA RIM (Level 5 smaller safe zones)
             this.drawRoundedTilePath(ctx, px + 1, py + 1, cs - 2, cs - 2, 3.5);
-            ctx.fillStyle = PALETTE.safeTileFill;
+            ctx.fillStyle = scorched ? '#7c1d18' : PALETTE.safeTileFill;
             ctx.fill();
 
             // Crystal facet highlight
-            ctx.fillStyle = 'rgba(130, 255, 245, 0.34)';
+            ctx.fillStyle = scorched ? 'rgba(251, 146, 60, 0.36)' : 'rgba(130, 255, 245, 0.34)';
             ctx.beginPath();
             ctx.moveTo(px + 2, py + 2);
             ctx.lineTo(px + cs - 2, py + 2);
@@ -2944,7 +3058,7 @@ const RenderSystem = {
             ctx.closePath();
             ctx.fill();
 
-            ctx.strokeStyle = 'rgba(110, 255, 242, 0.65)';
+            ctx.strokeStyle = scorched ? 'rgba(249, 115, 22, 0.82)' : 'rgba(110, 255, 242, 0.65)';
             ctx.lineWidth = 1;
             this.drawRoundedTilePath(ctx, px + 1.2, py + 1.2, cs - 2.4, cs - 2.4, 3.2);
             ctx.stroke();
@@ -3040,15 +3154,17 @@ const RenderSystem = {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    // 1. Bright Colourful Geode Cave Backdrop + Animated Cave Wall Waves & Water Reflections
+    // 1. Bright Colourful Geode Cave Backdrop + Animated Cave Wall Waves, Water Reflections & Orange Streams
     ctx.drawImage(this.caveCache, 0, 0);
     this.renderWaterReflections(ctx, state);
+    this.renderOrangeStreams(ctx, state);
     this.renderAnimatedCaveWalls(ctx, state);
 
-    // 2. Ambient floating bubbles/motes, crystal plants, sapphire formations & rim crystals
+    // 2. Ambient floating bubbles/sparks/motes, crystal plants, sapphire & ruby formations & rim crystals
     this.renderAmbientMotes(ctx, state);
     this.renderCrystalPlants(ctx, state);
     this.renderSapphireFormations(ctx, state);
+    this.renderRubyFormations(ctx, state);
     this.renderFloatingCaveCrystals(ctx, state);
 
     // 3. Territory Grid (Uncaptured, Captured Colourful Tiles, Safe Perimeter, Sealed Boundaries)
@@ -3084,10 +3200,11 @@ const RenderSystem = {
     // 11. Player Glowing Circular Boundary Wheel
     this.renderBoundaryWheel(ctx, state);
 
-    // 12. Crystal Expansion Waves, Particles, Floating Popups, Level 1 Tutorial & Timing Guide
+    // 12. Crystal Expansion Waves, Particles, Floating Popups, Level 1 Tutorial & Timing/Surge Guides
     this.renderCrystalExpansions(ctx, state);
     this.renderParticlesAndPopups(ctx, state);
     this.renderResonanceTimingGuide(ctx, state);
+    this.renderInfernoSurgeBanner(ctx, state);
     this.renderTutorialPrompt(ctx, state);
 
     ctx.restore();
@@ -3269,6 +3386,104 @@ const RenderSystem = {
       }
       ctx.restore();
     }
+  },
+
+  renderOrangeStreams(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'ruby_inferno') return;
+
+    const t = state.elapsedTime;
+    const w = CONFIG.CANVAS_WIDTH;
+    const h = CONFIG.CANVAS_HEIGHT;
+
+    ctx.save();
+    // Molten orange magma streams gliding along the upper and lower cavern walls
+    for (let s = 0; s < 3; s++) {
+      const yBase = s === 0 ? 28 : s === 1 ? h - 28 : h * 0.5;
+      ctx.strokeStyle = s === 2 ? 'rgba(249, 115, 22, 0.14)' : 'rgba(251, 146, 60, 0.34)';
+      ctx.shadowColor = '#f97316';
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = s === 2 ? 2.2 : 4.2;
+      ctx.beginPath();
+      for (let x = 80; x <= w - 80; x += 26) {
+        const y = yBase + Math.sin(x * 0.016 - t * (2.1 + s * 0.4) + s) * (s === 2 ? 22 : 6);
+        if (x === 80) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  renderRubyFormations(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || level.layout !== 'ruby_inferno') return;
+
+    const rubies = [
+      { x: 164, y: 24, angle: 0.25, scale: 1.0, hue: '#ef4444' },
+      { x: CONFIG.CANVAS_WIDTH - 164, y: 24, angle: -0.25, scale: 1.0, hue: '#f97316' },
+      { x: 164, y: CONFIG.CANVAS_HEIGHT - 24, angle: Math.PI - 0.25, scale: 1.05, hue: '#f59e0b' },
+      { x: CONFIG.CANVAS_WIDTH - 164, y: CONFIG.CANVAS_HEIGHT - 24, angle: Math.PI + 0.25, scale: 1.05, hue: '#ef4444' },
+      { x: CONFIG.CANVAS_WIDTH * 0.5, y: 22, angle: Math.PI, scale: 0.9, hue: '#fbbf24' },
+      { x: CONFIG.CANVAS_WIDTH * 0.5, y: CONFIG.CANVAS_HEIGHT - 22, angle: 0, scale: 0.9, hue: '#f97316' }
+    ];
+
+    const t = state.elapsedTime;
+    for (let i = 0; i < rubies.length; i++) {
+      const rb = rubies[i];
+      const throb = 0.72 + 0.26 * Math.sin(t * 3.1 + i);
+      ctx.save();
+      ctx.translate(rb.x, rb.y);
+      ctx.rotate(rb.angle);
+      ctx.scale(rb.scale, rb.scale);
+      ctx.globalAlpha = throb;
+      ctx.shadowColor = rb.hue;
+      ctx.shadowBlur = 16;
+
+      this.drawCrystalCluster(ctx, 0, 0, 0, 0.58, rb.hue);
+      ctx.restore();
+    }
+  },
+
+  renderInfernoSurgeBanner(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    if (!level || !level.hasHazardSurges || state.phase !== GAME_STATES.PLAYING || state.completingTimer > 0) {
+      return;
+    }
+
+    const hs = state.hazardSurge;
+    if (hs.activeTimer <= 0 && hs.warningTimer <= 0 && state.player.scorchHeat < 0.2) return;
+
+    const cx = CONFIG.CANVAS_WIDTH * 0.5;
+    const py = CONFIG.ARENA_Y + 24;
+    let label = '';
+    let stroke = '#fb923c';
+    let bg = 'rgba(74, 20, 12, 0.90)';
+
+    if (hs.activeTimer > 0) {
+      label = `INFERNO SURGE ACTIVE (${hs.activeTimer.toFixed(1)}s) — HAZARDS 1.5x SPEED`;
+      stroke = '#ef4444';
+    } else if (hs.warningTimer > 0) {
+      label = `HAZARD SURGE INCOMING (${hs.warningTimer.toFixed(1)}s) — SEEK SANCTUARY!`;
+      stroke = '#fbbf24';
+    } else {
+      label = 'SCORCHED LAVA RIM! MOVE TO CORNERS OR CAPTURED GROUND';
+      stroke = '#f97316';
+    }
+
+    ctx.save();
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.5;
+    this.drawRoundedTilePath(ctx, cx - 225, py - 12, 450, 22, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff3e0';
+    ctx.font = '700 10.5px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx, py + 2.5);
+    ctx.restore();
   },
 
   renderWaterReflections(ctx, state) {
@@ -4009,6 +4224,20 @@ const RenderSystem = {
         ctx.beginPath();
         ctx.arc(m.x - m.r * 0.34, m.y - m.r * 0.34, Math.max(0.8, m.r * 0.28), 0, Math.PI * 2);
         ctx.fill();
+      } else if (m.isSpark) {
+        // Golden/ember spark with bright diamond twinkle
+        const twinkle = 0.55 + 0.45 * Math.sin(state.elapsedTime * 7 + (m.phase || 0));
+        ctx.globalAlpha = m.alpha * twinkle;
+        ctx.shadowColor = '#fbbf24';
+        ctx.shadowBlur = 11;
+        ctx.fillStyle = m.hue;
+        ctx.beginPath();
+        ctx.moveTo(m.x, m.y - m.r * 1.45);
+        ctx.lineTo(m.x + m.r * 0.75, m.y);
+        ctx.lineTo(m.x, m.y + m.r * 1.45);
+        ctx.lineTo(m.x - m.r * 0.75, m.y);
+        ctx.closePath();
+        ctx.fill();
       } else {
         if (m.glow) {
           ctx.shadowColor = m.hue;
@@ -4294,6 +4523,10 @@ const RenderSystem = {
         text: `${p.pressureLabel} ${p.pressureTimer.toFixed(1)}s`,
         color: isHeavy ? '#60a5fa' : '#38bdf8'
       });
+    }
+    if (p.scorchHeat > 0.2) {
+      const pct = Math.min(100, Math.round((p.scorchHeat / 1.8) * 100));
+      badges.push({ text: `RIM HEAT ${pct}%`, color: '#fb923c' });
     }
     if (badges.length === 0) return;
 
