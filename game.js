@@ -394,9 +394,14 @@ const LEVELS = [
 const AudioSystem = {
   ctx: null,
   enabled: true,
+  musicEnabled: true,
+  musicTimer: null,
+  musicStep: 0,
+  lastWarningAt: 0,
+  lastMoveAt: 0,
 
-  ensureContext() {
-    if (!this.enabled) return null;
+  ensureContext(force = false) {
+    if (!this.enabled && !force) return null;
     if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
@@ -410,6 +415,80 @@ const AudioSystem = {
   toggle() {
     this.enabled = !this.enabled;
     return this.enabled;
+  },
+
+  toggleMusic() {
+    this.musicEnabled = !this.musicEnabled;
+    if (this.musicEnabled) {
+      this.startMusic();
+    } else {
+      this.stopMusic();
+    }
+    return this.musicEnabled;
+  },
+
+  startMusic() {
+    if (!this.musicEnabled || this.musicTimer) return;
+    const ctx = this.ensureContext(true);
+    if (!ctx) return;
+
+    const scale = [261.63, 329.63, 392.0, 493.88, 587.33, 739.99, 783.99, 987.77];
+    const chords = [
+      [130.81, 196.0, 246.94], // Cmaj7
+      [110.0, 164.81, 220.0],  // Am7
+      [174.61, 220.0, 261.63], // Fmaj
+      [146.83, 220.0, 293.66]  // Dsus2
+    ];
+    const pattern = [0, 2, 4, 5, 7, 5, 4, 3, 1, 2, 4, 6, 7, 4, 2, 0];
+
+    this.musicTimer = setInterval(() => {
+      if (!this.musicEnabled || !this.ctx || this.ctx.state !== 'running') return;
+      try {
+        const now = this.ctx.currentTime;
+        const noteFreq = scale[pattern[this.musicStep % pattern.length]];
+
+        // Ethereal crystal bell arpeggio note
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(noteFreq, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.022, now + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.95);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 1.0);
+
+        // Warm harmonic cavern pad every 8 steps
+        if (this.musicStep % 8 === 0) {
+          const chord = chords[Math.floor(this.musicStep / 8) % chords.length];
+          chord.forEach((padFreq) => {
+            const padOsc = this.ctx.createOscillator();
+            const padGain = this.ctx.createGain();
+            padOsc.type = 'triangle';
+            padOsc.frequency.setValueAtTime(padFreq, now);
+            padGain.gain.setValueAtTime(0.0005, now);
+            padGain.gain.linearRampToValueAtTime(0.011, now + 0.65);
+            padGain.gain.exponentialRampToValueAtTime(0.0005, now + 3.6);
+            padOsc.connect(padGain);
+            padGain.connect(this.ctx.destination);
+            padOsc.start(now);
+            padOsc.stop(now + 3.7);
+          });
+        }
+        this.musicStep = (this.musicStep + 1) % 64;
+      } catch (_) {
+        // Ignore background audio glitches
+      }
+    }, 520);
+  },
+
+  stopMusic() {
+    if (this.musicTimer) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
   },
 
   playTone(freq, duration, type = 'sine', volume = 0.08, slideTo = null) {
@@ -435,10 +514,37 @@ const AudioSystem = {
     }
   },
 
+  playUiClick() {
+    this.playTone(620, 0.06, 'sine', 0.04, 780);
+  },
+
+  playCrystalMove(isTrailing = false) {
+    const now = performance.now();
+    if (now - this.lastMoveAt < 85) return;
+    this.lastMoveAt = now;
+    if (isTrailing) {
+      this.playTone(520, 0.045, 'triangle', 0.025, 620);
+    } else {
+      this.playTone(360, 0.035, 'sine', 0.014, 410);
+    }
+  },
+
   playCapture(areaRatio) {
     const base = 360 + Math.min(340, areaRatio * 900);
     this.playTone(base, 0.18, 'triangle', 0.09, base * 1.35);
     setTimeout(() => this.playTone(base * 1.5, 0.22, 'sine', 0.07), 55);
+  },
+
+  playChuteActivate() {
+    this.playTone(440, 0.18, 'sine', 0.055, 660);
+    setTimeout(() => this.playTone(554.37, 0.2, 'triangle', 0.05, 830.61), 65);
+  },
+
+  playHazardWarning() {
+    const now = performance.now();
+    if (now - this.lastWarningAt < 1800) return;
+    this.lastWarningAt = now;
+    this.playTone(740, 0.14, 'triangle', 0.055, 587.33);
   },
 
   playNodeCollect() {
@@ -471,7 +577,7 @@ const AudioSystem = {
   },
 
   playTrailStep() {
-    this.playTone(480, 0.04, 'sine', 0.02);
+    this.playCrystalMove(true);
   },
 
   playDamage() {
@@ -482,6 +588,12 @@ const AudioSystem = {
   playLevelComplete() {
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
       setTimeout(() => this.playTone(freq, 0.24, 'triangle', 0.08), i * 80);
+    });
+  },
+
+  playVictory() {
+    [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.5, 1567.98].forEach((freq, i) => {
+      setTimeout(() => this.playTone(freq, 0.34, 'triangle', 0.085), i * 95);
     });
   }
 };
@@ -592,10 +704,12 @@ const GameStateManager = {
       [GAME_STATES.PAUSED]: dom.overlayPause,
       [GAME_STATES.LEVEL_COMPLETE]: dom.overlayLevelComplete,
       [GAME_STATES.GAME_OVER]: dom.overlayGameOver,
-      [GAME_STATES.VICTORY]: dom.overlayGameOver
+      [GAME_STATES.VICTORY]: dom.overlayVictory
     };
 
-    Object.values(overlays).forEach((el) => el.classList.remove('active'));
+    Object.values(overlays).forEach((el) => {
+      if (el) el.classList.remove('active');
+    });
     const activeOverlay = overlays[state.phase];
     if (activeOverlay) {
       activeOverlay.classList.add('active');
@@ -609,17 +723,19 @@ const GameStateManager = {
       dom.summaryCaptured.textContent = `${state.capturedPercent.toFixed(1)}%`;
       dom.summaryAether.textContent = `${balancePct}% SYNC`;
       dom.summaryScore.textContent = state.score.toLocaleString();
-    } else if (state.phase === GAME_STATES.GAME_OVER || state.phase === GAME_STATES.VICTORY) {
-      const isVictory = state.phase === GAME_STATES.VICTORY;
-      dom.gameoverEyebrow.textContent = isVictory ? 'All Chambers Harmonized' : 'Resonance Shattered';
-      dom.gameoverHeading.textContent = isVictory ? 'Hollow Mastered' : 'Wheel Fractured';
-      dom.gameoverDesc.textContent = isVictory
-        ? 'You stabilized every geode chamber and outpaced the Surge Chute!'
-        : 'The crystal resonance overwhelmed your boundary wheel shields.';
+    } else if (state.phase === GAME_STATES.GAME_OVER) {
+      dom.gameoverEyebrow.textContent = 'Resonance Shattered';
+      dom.gameoverHeading.textContent = 'Wheel Fractured';
+      dom.gameoverDesc.textContent = 'The crystal resonance overwhelmed your boundary wheel shields.';
       dom.gameoverLevel.textContent = `0${LEVELS[state.currentLevelIndex].id}`;
       dom.gameoverCaptured.textContent = `${Math.floor(state.bestPercentThisRun)}%`;
       dom.gameoverScore.textContent = state.score.toLocaleString();
-      dom.btnRetry.textContent = isVictory ? 'Play Again' : 'Retry Chamber';
+      dom.btnRetry.textContent = 'Retry Chamber';
+    } else if (state.phase === GAME_STATES.VICTORY) {
+      dom.victoryChambers.textContent = `0${LEVELS.length} / 0${LEVELS.length}`;
+      dom.victoryCapture.textContent = `${state.capturedPercent.toFixed(1)}%`;
+      dom.victoryScore.textContent = state.score.toLocaleString();
+      AudioSystem.playVictory();
     }
   },
 
@@ -668,9 +784,21 @@ const InputHandler = {
     return KEY_TO_DIR[e.code] || KEY_TO_DIR[e.key && e.key.toLowerCase()] || null;
   },
 
-  init(onPauseToggle, onAudioToggle) {
+  init(onPauseToggle, onAudioToggle, onMenuEscape) {
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (e.code === 'KeyP' || e.code === 'Escape' || e.code === 'Space') {
+        if (e.code === 'Escape' && onMenuEscape && onMenuEscape()) {
+          e.preventDefault();
+          return;
+        }
+        if (e.code === 'Space' && document.activeElement && document.activeElement.tagName === 'BUTTON') {
+          e.preventDefault();
+        }
+        if (e.code === 'Space') {
+          e.preventDefault();
+          onPauseToggle();
+          return;
+        }
         e.preventDefault();
         onPauseToggle();
         return;
@@ -793,6 +921,33 @@ const LevelManager = {
   saveUnlockedProgress(maxLevel) {
     try {
       localStorage.setItem(STORAGE_KEY_UNLOCKED, String(Math.max(1, Math.min(LEVELS.length, maxLevel))));
+    } catch (_) {
+      // Ignore storage errors
+    }
+  },
+
+  loadSettings() {
+    try {
+      const raw = localStorage.getItem('crystal_hollow_settings');
+      if (raw) return JSON.parse(raw);
+    } catch (_) {
+      // Ignore storage errors
+    }
+    return null;
+  },
+
+  saveSettings(settings, sfxEnabled, musicEnabled) {
+    try {
+      localStorage.setItem(
+        'crystal_hollow_settings',
+        JSON.stringify({
+          fxHigh: settings.fxHigh,
+          screenShake: settings.screenShake,
+          speedMultiplier: settings.speedMultiplier,
+          sfxEnabled,
+          musicEnabled
+        })
+      );
     } catch (_) {
       // Ignore storage errors
     }
@@ -1571,7 +1726,8 @@ const UpdateSystem = {
       }
       if (state.completingTimer <= 0) {
         state.completingTimer = 0;
-        GameStateManager.setState(state, GAME_STATES.LEVEL_COMPLETE, dom);
+        const isFinalChamber = state.currentLevelIndex >= LEVELS.length - 1;
+        GameStateManager.setState(state, isFinalChamber ? GAME_STATES.VICTORY : GAME_STATES.LEVEL_COMPLETE, dom);
       }
       return;
     }
@@ -1748,6 +1904,9 @@ const UpdateSystem = {
       }
 
       this.beginStep(state, nextDir, player.moveProgress);
+      if (player.moving) {
+        AudioSystem.playCrystalMove(player.isTrailing);
+      }
     }
 
     const from = LevelManager.gridToWorldCenter(player.gx, player.gy);
@@ -1984,6 +2143,10 @@ const UpdateSystem = {
     const comboMult = areaRatio > 0.14 ? 2.0 : areaRatio > 0.06 ? 1.4 : 1.0;
     const arrayMult = 1 + state.activeArrayCount * 0.15;
     let gainedScore = Math.round(totalNewCells * 18 * comboMult * arrayMult);
+
+    if (leftCapturedCount > 0 || rightCapturedCount > 0) {
+      AudioSystem.playChuteActivate();
+    }
 
     if (leftCapturedCount > 0) {
       const leftRatio = leftCapturedCount / state.totalInteriorCells;
@@ -2359,6 +2522,7 @@ const UpdateSystem = {
           if (shard.phaseTimer <= 0) {
             shard.phase = HAZARD_PHASE.WARNING;
             shard.phaseTimer = shard.warningDuration;
+            AudioSystem.playHazardWarning();
           }
         } else if (shard.phase === HAZARD_PHASE.WARNING) {
           const warnProgress = 1 - Math.max(0, shard.phaseTimer / shard.warningDuration);
@@ -2726,7 +2890,11 @@ const UpdateSystem = {
     }
 
     hs.timer -= dt;
+    const prevWarn = hs.warningTimer;
     hs.warningTimer = hs.timer <= 1.8 && hs.timer > 0 ? hs.timer : 0;
+    if (hs.warningTimer > 0 && prevWarn <= 0) {
+      AudioSystem.playHazardWarning();
+    }
 
     if (hs.timer <= 0) {
       hs.activeTimer = 3.8;
@@ -5472,11 +5640,34 @@ const RenderSystem = {
   updateHud(state, dom) {
     const level = LEVELS[state.currentLevelIndex];
     const pctDisplay = state.capturedPercent.toFixed(1);
+    const goalMet = state.capturedPercent >= level.targetPercent;
 
+    // Top Section: Chamber number, Chamber name, Score
     dom.hudLevel.textContent = `0${level.id}`;
-    dom.hudTerritory.textContent = `${pctDisplay}% / ${level.targetPercent}%`;
-    dom.hudTerritoryBar.style.width = `${Math.min(100, (state.capturedPercent / level.targetPercent) * 100)}%`;
+    dom.hudLevelName.textContent = level.name;
+    dom.hudScore.textContent = String(state.score).padStart(5, '0');
 
+    // Left Section: Territory Capture % & Required Indicator
+    dom.hudTerritory.textContent = `${pctDisplay}%`;
+    dom.hudRequired.textContent = `${level.targetPercent}%`;
+    dom.hudTerritoryBar.style.width = `${Math.min(100, (state.capturedPercent / level.targetPercent) * 100)}%`;
+    dom.hudTerritoryTargetMark.style.left = '96%';
+    dom.hudObjectiveText.textContent = level.objective.label;
+
+    const blockedReason = goalMet ? UpdateSystem.getObjectiveBlockedReason(state) : null;
+    if (goalMet && !blockedReason) {
+      dom.hudGoalStatus.textContent = 'GOAL SEALED ✓';
+      dom.hudGoalStatus.classList.add('ready');
+    } else if (goalMet && blockedReason) {
+      dom.hudGoalStatus.textContent = blockedReason;
+      dom.hudGoalStatus.classList.remove('ready');
+    } else {
+      const rem = Math.max(0, level.targetPercent - state.capturedPercent).toFixed(1);
+      dom.hudGoalStatus.textContent = `${rem}% Remaining`;
+      dom.hudGoalStatus.classList.remove('ready');
+    }
+
+    // Right Section: Azure Chute, Ember Chute & Energy Balance Meter
     const az = state.chutes.azure;
     const em = state.chutes.ember;
     const azurePct = Math.floor(az.charge);
@@ -5484,8 +5675,8 @@ const RenderSystem = {
 
     dom.hudChuteA.textContent = `${azurePct}%`;
     dom.hudChuteB.textContent = `${emberPct}%`;
-    dom.hudChuteABar.style.width = `${azurePct * 0.5}%`;
-    dom.hudChuteBBar.style.width = `${emberPct * 0.5}%`;
+    dom.hudChuteABar.style.width = `${azurePct}%`;
+    dom.hudChuteBBar.style.width = `${emberPct}%`;
     dom.hudEffA.textContent = `EFF ${az.efficiency}%`;
     dom.hudEffB.textContent = `EFF ${em.efficiency}%`;
 
@@ -5494,9 +5685,13 @@ const RenderSystem = {
     dom.hudBalanceBadge.className = `hud-balance-badge ${isUnstable ? 'unstable' : state.chutes.isBalanced ? 'balanced' : 'warning'}`;
     dom.hudChutesCard.classList.toggle('imbalance-alert', state.chutes.isWarning);
 
-    dom.hudScore.textContent = String(state.score).padStart(5, '0');
+    // Move equilibrium needle smoothly: -100% (Azure) -> 50% (Balanced) -> +100% (Ember)
+    const diffSigned = em.charge - az.charge;
+    const needlePct = Math.max(6, Math.min(94, 50 + diffSigned * 0.72));
+    dom.hudBalanceNeedle.style.left = `${needlePct.toFixed(1)}%`;
+    dom.hudBalanceDelta.textContent = `Δ ${Math.round(state.chutes.imbalanceDiff)}%`;
 
-    // Sync shield gems only if count changed
+    // Bottom Section: Player Energy & Active Power-Up Indicators
     if (dom.hudLives.dataset.lastLives !== String(state.lives)) {
       dom.hudLives.dataset.lastLives = String(state.lives);
       dom.hudLives.setAttribute('aria-label', `${state.lives} shields remaining`);
@@ -5506,6 +5701,34 @@ const RenderSystem = {
         gem.className = i < state.lives ? 'shield-gem' : 'shield-gem lost';
         dom.hudLives.appendChild(gem);
       }
+      dom.hudEnergyCount.textContent = `${state.lives} / ${CONFIG.INITIAL_LIVES}`;
+    }
+
+    const p = state.player;
+    const pills = [];
+    if (p.azureSpeedTimer > 0) {
+      pills.push(`<span class="powerup-pill" style="color:#38bdf8">AZURE SPEED ${p.azureSpeedTimer.toFixed(1)}s</span>`);
+    }
+    if (p.prismShieldTimer > 0) {
+      pills.push(`<span class="powerup-pill" style="color:#ff70d9">PRISM SHIELD ${p.prismShieldTimer.toFixed(1)}s</span>`);
+    }
+    if (p.waveDampenTimer > 0) {
+      pills.push(`<span class="powerup-pill" style="color:#34d399">WAVE DRAG ${p.waveDampenTimer.toFixed(1)}s</span>`);
+    }
+    if (p.pressureTimer > 0) {
+      const col = p.pressureMod < 1 ? '#60a5fa' : '#38bdf8';
+      pills.push(`<span class="powerup-pill" style="color:${col}">${p.pressureLabel} ${p.pressureTimer.toFixed(1)}s</span>`);
+    }
+    if (p.scorchHeat > 0.2) {
+      const pct = Math.min(100, Math.round((p.scorchHeat / 1.8) * 100));
+      pills.push(`<span class="powerup-pill" style="color:#fb923c">RIM HEAT ${pct}%</span>`);
+    }
+    const powerupSig = pills.length > 0 ? pills.join('') : 'IDLE';
+    if (dom.hudPowerups.dataset.lastSig !== powerupSig) {
+      dom.hudPowerups.dataset.lastSig = powerupSig;
+      dom.hudPowerups.innerHTML = pills.length > 0
+        ? pills.join('')
+        : '<span class="powerup-idle-pill">No Active Modifiers</span>';
     }
   }
 };
@@ -5921,11 +6144,22 @@ const GameController = {
   state: null,
   lastTimestamp: 0,
 
+  currentMenuView: 'home',
+
   init() {
     this.dom = this.queryDom();
     this.ctx = this.dom.canvas.getContext('2d');
     this.state = createGameState();
     this.state.unlockedMaxLevel = LevelManager.loadUnlockedProgress();
+
+    const savedSettings = LevelManager.loadSettings();
+    if (savedSettings) {
+      if (typeof savedSettings.fxHigh === 'boolean') this.state.settings.fxHigh = savedSettings.fxHigh;
+      if (typeof savedSettings.screenShake === 'boolean') this.state.settings.screenShake = savedSettings.screenShake;
+      if (typeof savedSettings.speedMultiplier === 'number') this.state.settings.speedMultiplier = savedSettings.speedMultiplier;
+      if (typeof savedSettings.sfxEnabled === 'boolean') AudioSystem.enabled = savedSettings.sfxEnabled;
+      if (typeof savedSettings.musicEnabled === 'boolean') AudioSystem.musicEnabled = savedSettings.musicEnabled;
+    }
 
     MenuBackdropSystem.init(this.dom.menuBgCanvas);
     this.buildLevelButtons();
@@ -5939,9 +6173,29 @@ const GameController = {
 
     InputHandler.init(
       () => GameStateManager.togglePause(this.state, this.dom),
-      () => this.toggleAudio()
+      () => this.toggleAudio(),
+      () => {
+        if (this.state.phase === GAME_STATES.MENU && this.currentMenuView !== 'home') {
+          AudioSystem.playUiClick();
+          this.showMenuView('home');
+          return true;
+        }
+        return false;
+      }
     );
     InputHandler.bindTouchButtons(this.dom.touchButtons);
+
+    // Unlock audio context & start ethereal background music cleanly on first gesture
+    const unlockMusic = () => {
+      AudioSystem.ensureContext(true);
+      if (AudioSystem.musicEnabled) {
+        AudioSystem.startMusic();
+      }
+      window.removeEventListener('pointerdown', unlockMusic);
+      window.removeEventListener('keydown', unlockMusic);
+    };
+    window.addEventListener('pointerdown', unlockMusic, { passive: true });
+    window.addEventListener('keydown', unlockMusic, { passive: true });
 
     window.addEventListener('resize', () => this.resizeCanvas());
 
@@ -5954,10 +6208,17 @@ const GameController = {
       canvas: document.getElementById('game-canvas'),
       menuBgCanvas: document.getElementById('menu-bg-canvas'),
       hudLevel: document.getElementById('hud-level'),
+      hudLevelName: document.getElementById('hud-level-name'),
       hudTerritory: document.getElementById('hud-territory'),
+      hudRequired: document.getElementById('hud-required'),
       hudTerritoryBar: document.getElementById('hud-territory-bar'),
+      hudTerritoryTargetMark: document.getElementById('hud-territory-target-mark'),
+      hudGoalStatus: document.getElementById('hud-goal-status'),
+      hudObjectiveText: document.getElementById('hud-objective-text'),
       hudChutesCard: document.getElementById('hud-chutes-card'),
       hudBalanceBadge: document.getElementById('hud-balance-badge'),
+      hudBalanceNeedle: document.getElementById('hud-balance-needle'),
+      hudBalanceDelta: document.getElementById('hud-balance-delta'),
       hudChuteA: document.getElementById('hud-chute-a'),
       hudChuteB: document.getElementById('hud-chute-b'),
       hudChuteABar: document.getElementById('hud-chute-a-bar'),
@@ -5966,13 +6227,20 @@ const GameController = {
       hudEffB: document.getElementById('hud-eff-b'),
       hudScore: document.getElementById('hud-score'),
       hudLives: document.getElementById('hud-lives'),
+      hudEnergyCount: document.getElementById('hud-energy-count'),
+      hudPowerups: document.getElementById('hud-powerups'),
       btnAudio: document.getElementById('btn-audio'),
       audioIcon: document.getElementById('audio-icon'),
+      btnMusic: document.getElementById('btn-music'),
+      musicIcon: document.getElementById('music-icon'),
       btnPause: document.getElementById('btn-pause'),
+      btnPauseSfx: document.getElementById('btn-pause-sfx'),
+      btnPauseBgm: document.getElementById('btn-pause-bgm'),
       overlayMenu: document.getElementById('overlay-menu'),
       overlayPause: document.getElementById('overlay-pause'),
       overlayLevelComplete: document.getElementById('overlay-level-complete'),
       overlayGameOver: document.getElementById('overlay-gameover'),
+      overlayVictory: document.getElementById('overlay-victory'),
       menuViewHome: document.getElementById('menu-view-home'),
       menuViewLevels: document.getElementById('menu-view-levels'),
       menuViewHowto: document.getElementById('menu-view-howto'),
@@ -5989,6 +6257,7 @@ const GameController = {
       btnResetProgress: document.getElementById('btn-reset-progress'),
       menuBackButtons: document.querySelectorAll('[data-menu-back]'),
       settingSfx: document.getElementById('setting-sfx'),
+      settingMusic: document.getElementById('setting-music'),
       settingFx: document.getElementById('setting-fx'),
       settingShake: document.getElementById('setting-shake'),
       settingSpeed: document.getElementById('setting-speed'),
@@ -5999,6 +6268,8 @@ const GameController = {
       btnCompleteMenu: document.getElementById('btn-complete-menu'),
       btnRetry: document.getElementById('btn-retry'),
       btnGameoverMenu: document.getElementById('btn-gameover-menu'),
+      btnVictoryReplay: document.getElementById('btn-victory-replay'),
+      btnVictoryMenu: document.getElementById('btn-victory-menu'),
       pauseChamberName: document.getElementById('pause-chamber-name'),
       summaryCaptured: document.getElementById('summary-captured'),
       summaryAether: document.getElementById('summary-aether'),
@@ -6009,11 +6280,15 @@ const GameController = {
       gameoverLevel: document.getElementById('gameover-level'),
       gameoverCaptured: document.getElementById('gameover-captured'),
       gameoverScore: document.getElementById('gameover-score'),
+      victoryChambers: document.getElementById('victory-chambers'),
+      victoryCapture: document.getElementById('victory-capture'),
+      victoryScore: document.getElementById('victory-score'),
       touchButtons: document.querySelectorAll('.touch-btn')
     };
   },
 
   showMenuView(viewKey) {
+    this.currentMenuView = viewKey;
     const map = {
       home: this.dom.menuViewHome,
       levels: this.dom.menuViewLevels,
@@ -6069,7 +6344,8 @@ const GameController = {
 
   bindUiEvents() {
     const startSelectedChamber = () => {
-      AudioSystem.ensureContext();
+      AudioSystem.ensureContext(true);
+      if (AudioSystem.musicEnabled) AudioSystem.startMusic();
       AudioSystem.playCapture(0.15);
       LevelManager.loadLevel(this.state, this.state.selectedLevelIndex, true);
       GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
@@ -6078,47 +6354,58 @@ const GameController = {
     this.dom.btnStart.addEventListener('click', startSelectedChamber);
     this.dom.btnLaunchSelected.addEventListener('click', startSelectedChamber);
     this.dom.btnResetProgress.addEventListener('click', () => {
+      AudioSystem.playUiClick();
       LevelManager.resetUnlockedProgress(this.state);
       this.buildLevelButtons();
       LevelManager.loadLevel(this.state, 0, true);
     });
 
-    this.dom.btnMenuLevels.addEventListener('click', () => this.showMenuView('levels'));
-    this.dom.btnMenuHowto.addEventListener('click', () => this.showMenuView('howto'));
-    this.dom.btnMenuSettings.addEventListener('click', () => this.showMenuView('settings'));
-    this.dom.btnMenuCredits.addEventListener('click', () => this.showMenuView('credits'));
+    this.dom.btnMenuLevels.addEventListener('click', () => { AudioSystem.playUiClick(); this.showMenuView('levels'); });
+    this.dom.btnMenuHowto.addEventListener('click', () => { AudioSystem.playUiClick(); this.showMenuView('howto'); });
+    this.dom.btnMenuSettings.addEventListener('click', () => { AudioSystem.playUiClick(); this.showMenuView('settings'); });
+    this.dom.btnMenuCredits.addEventListener('click', () => { AudioSystem.playUiClick(); this.showMenuView('credits'); });
     this.dom.menuBackButtons.forEach((btn) => {
-      btn.addEventListener('click', () => this.showMenuView('home'));
+      btn.addEventListener('click', () => { AudioSystem.playUiClick(); this.showMenuView('home'); });
     });
 
     this.dom.settingSfx.addEventListener('click', () => this.toggleAudio());
+    this.dom.settingMusic.addEventListener('click', () => this.toggleMusic());
     this.dom.settingFx.addEventListener('click', () => {
+      AudioSystem.playUiClick();
       this.state.settings.fxHigh = !this.state.settings.fxHigh;
       this.syncSettingsUi();
     });
     this.dom.settingShake.addEventListener('click', () => {
+      AudioSystem.playUiClick();
       this.state.settings.screenShake = !this.state.settings.screenShake;
       this.syncSettingsUi();
     });
     this.dom.settingSpeed.addEventListener('click', () => {
+      AudioSystem.playUiClick();
       this.state.settings.speedMultiplier = this.state.settings.speedMultiplier === 1.0 ? 1.25 : 1.0;
       this.syncSettingsUi();
     });
 
     this.dom.btnPause.addEventListener('click', () => {
+      AudioSystem.playUiClick();
       GameStateManager.togglePause(this.state, this.dom);
     });
+    this.dom.btnPauseSfx.addEventListener('click', () => this.toggleAudio());
+    this.dom.btnPauseBgm.addEventListener('click', () => this.toggleMusic());
 
     this.dom.btnResume.addEventListener('click', () => {
+      AudioSystem.playUiClick();
       GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
     });
 
     this.dom.btnRestartLevel.addEventListener('click', () => {
+      AudioSystem.playUiClick();
       LevelManager.loadLevel(this.state, this.state.currentLevelIndex, false);
       GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
     });
 
     const returnToMenu = () => {
+      AudioSystem.playUiClick();
       LevelManager.loadLevel(this.state, this.state.selectedLevelIndex, true);
       this.showMenuView('home');
       GameStateManager.setState(this.state, GAME_STATES.MENU, this.dom);
@@ -6127,26 +6414,43 @@ const GameController = {
     this.dom.btnQuitMenu.addEventListener('click', returnToMenu);
     this.dom.btnCompleteMenu.addEventListener('click', returnToMenu);
     this.dom.btnGameoverMenu.addEventListener('click', returnToMenu);
+    this.dom.btnVictoryMenu.addEventListener('click', returnToMenu);
 
     this.dom.btnNextLevel.addEventListener('click', () => {
+      AudioSystem.playUiClick();
       LevelManager.advanceLevel(this.state, this.dom);
     });
 
     this.dom.btnRetry.addEventListener('click', () => {
-      const startIndex = this.state.phase === GAME_STATES.VICTORY ? 0 : this.state.currentLevelIndex;
-      LevelManager.loadLevel(this.state, startIndex, true);
+      AudioSystem.playUiClick();
+      LevelManager.loadLevel(this.state, this.state.currentLevelIndex, true);
+      GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
+    });
+
+    this.dom.btnVictoryReplay.addEventListener('click', () => {
+      AudioSystem.playCapture(0.2);
+      LevelManager.loadLevel(this.state, 0, true);
       GameStateManager.setState(this.state, GAME_STATES.PLAYING, this.dom);
     });
 
     this.dom.btnAudio.addEventListener('click', () => this.toggleAudio());
+    this.dom.btnMusic.addEventListener('click', () => this.toggleMusic());
   },
 
   syncSettingsUi() {
     const s = this.state.settings;
     this.dom.audioIcon.textContent = AudioSystem.enabled ? 'SFX: ON' : 'SFX: OFF';
+    this.dom.musicIcon.textContent = AudioSystem.musicEnabled ? 'BGM: ON' : 'BGM: OFF';
 
     this.dom.settingSfx.textContent = AudioSystem.enabled ? 'ON' : 'OFF';
     this.dom.settingSfx.classList.toggle('active', AudioSystem.enabled);
+    this.dom.btnPauseSfx.textContent = AudioSystem.enabled ? 'SFX: ON' : 'SFX: OFF';
+    this.dom.btnPauseSfx.classList.toggle('active', AudioSystem.enabled);
+
+    this.dom.settingMusic.textContent = AudioSystem.musicEnabled ? 'ON' : 'OFF';
+    this.dom.settingMusic.classList.toggle('active', AudioSystem.musicEnabled);
+    this.dom.btnPauseBgm.textContent = AudioSystem.musicEnabled ? 'BGM: ON' : 'BGM: OFF';
+    this.dom.btnPauseBgm.classList.toggle('active', AudioSystem.musicEnabled);
 
     this.dom.settingFx.textContent = s.fxHigh ? 'HIGH' : 'BALANCED';
     this.dom.settingFx.classList.toggle('active', s.fxHigh);
@@ -6157,10 +6461,19 @@ const GameController = {
     const isSwift = s.speedMultiplier > 1.0;
     this.dom.settingSpeed.textContent = isSwift ? 'SWIFT' : 'STANDARD';
     this.dom.settingSpeed.classList.toggle('active', true);
+
+    LevelManager.saveSettings(s, AudioSystem.enabled, AudioSystem.musicEnabled);
   },
 
   toggleAudio() {
     AudioSystem.toggle();
+    if (AudioSystem.enabled) AudioSystem.playUiClick();
+    this.syncSettingsUi();
+  },
+
+  toggleMusic() {
+    AudioSystem.toggleMusic();
+    AudioSystem.playUiClick();
     this.syncSettingsUi();
   },
 

@@ -8,80 +8,120 @@
 </head>
 <body>
   <div id="game-shell" class="game-shell">
-    <!-- Top Game HUD (visible during gameplay) -->
-    <header id="game-hud" class="game-hud" aria-label="Game Status HUD">
-      <div class="hud-brand">
-        <div class="hud-crystal-icon" aria-hidden="true"></div>
-        <div class="hud-title-group">
-          <h1 class="hud-title">Crystal Hollow</h1>
-          <span class="hud-subtitle">The Geode Trails</span>
+    <!-- TOP HUD: Level Name, Level Number, Score, Sound & Pause Controls -->
+    <header id="game-hud" class="hud-top" aria-label="Chamber Header HUD">
+      <div class="hud-top-left">
+        <div class="crystal-badge-icon" aria-hidden="true">
+          <svg viewBox="0 0 32 32">
+            <defs>
+              <linearGradient id="topCrystalGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#c4fff7" />
+                <stop offset="50%" stop-color="#38f2d8" />
+                <stop offset="100%" stop-color="#9d5cff" />
+              </linearGradient>
+            </defs>
+            <polygon points="16,2 27,11 22,29 10,29 5,11" fill="url(#topCrystalGrad)" />
+            <polygon points="16,2 22,12 16,27 10,12" fill="rgba(255,255,255,0.28)" />
+          </svg>
+        </div>
+        <div class="hud-chamber-meta">
+          <span class="hud-kicker">Chamber <strong id="hud-level">01</strong> / 07</span>
+          <h1 id="hud-level-name" class="hud-chamber-name">Crystal Awakening</h1>
         </div>
       </div>
 
-      <div class="hud-metrics">
-        <div class="hud-card" title="Current Geode Chamber">
-          <span class="hud-label">Chamber</span>
-          <span id="hud-level" class="hud-value">01</span>
-        </div>
-
-        <div class="hud-card hud-card-wide" title="Territory Captured vs Target">
-          <div class="hud-card-row">
-            <span class="hud-label">Territory</span>
-            <span id="hud-territory" class="hud-value">0% / 75%</span>
-          </div>
-          <div class="hud-progress-track">
-            <div id="hud-territory-bar" class="hud-progress-fill territory-fill"></div>
-          </div>
-        </div>
-
-        <div class="hud-card hud-chutes-card" id="hud-chutes-card" title="Balance throughput between Azure (Left) and Ember (Right) Energy Chutes">
-          <div class="hud-card-row">
-            <span class="hud-label chute-a-label">Azure <strong id="hud-chute-a">34%</strong></span>
-            <span id="hud-balance-badge" class="hud-balance-badge balanced">BALANCED</span>
-            <span class="hud-label chute-b-label"><strong id="hud-chute-b">34%</strong> Ember</span>
-          </div>
-          <div class="hud-dual-track">
-            <div id="hud-chute-a-bar" class="hud-dual-fill chute-a-fill"></div>
-            <div id="hud-chute-b-bar" class="hud-dual-fill chute-b-fill"></div>
-          </div>
-          <div class="hud-card-row hud-eff-row">
-            <span id="hud-eff-a" class="hud-eff-text chute-a-label">EFF 95%</span>
-            <span id="hud-eff-b" class="hud-eff-text chute-b-label">EFF 95%</span>
-          </div>
-        </div>
-
-        <div class="hud-card" title="Current Score">
+      <div class="hud-top-center">
+        <div class="hud-score-pill" title="Current Resonance Score">
+          <svg class="inline-crystal-svg" viewBox="0 0 24 24" aria-hidden="true">
+            <polygon points="12,2 20,9 12,22 4,9" fill="#ffd166" />
+            <polygon points="12,2 16,9 12,22" fill="rgba(255,255,255,0.35)" />
+          </svg>
           <span class="hud-label">Score</span>
-          <span id="hud-score" class="hud-value">00000</span>
-        </div>
-
-        <div class="hud-card" title="Resonance Shields Remaining">
-          <span class="hud-label">Shields</span>
-          <div id="hud-lives" class="hud-lives" aria-label="3 shields remaining"></div>
+          <span id="hud-score" class="hud-value hud-score-value">00000</span>
         </div>
       </div>
 
       <div class="hud-actions">
-        <button id="btn-audio" class="hud-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle Sound">
+        <button id="btn-audio" class="hud-btn" type="button" title="Toggle Sound Effects (M)" aria-label="Toggle Sound Effects">
+          <svg class="btn-mini-svg" viewBox="0 0 20 20" aria-hidden="true">
+            <polygon points="4,7 8,7 13,3 13,17 8,13 4,13" fill="currentColor" />
+            <path d="M15 6.5 C16.8 8 16.8 12 15 13.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
           <span id="audio-icon">SFX: ON</span>
         </button>
-        <button id="btn-pause" class="hud-btn" type="button" title="Pause Game (P / Esc)" aria-label="Pause Game">
-          Pause
+        <button id="btn-music" class="hud-btn" type="button" title="Toggle Background Music" aria-label="Toggle Background Music">
+          <svg class="btn-mini-svg" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M7 15 V5 L16 3 V13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+            <circle cx="5.5" cy="15" r="2.2" fill="currentColor" />
+            <circle cx="14.5" cy="13" r="2.2" fill="currentColor" />
+          </svg>
+          <span id="music-icon">BGM: ON</span>
+        </button>
+        <button id="btn-pause" class="hud-btn hud-btn-pause" type="button" title="Pause Game (Space / P / Esc)" aria-label="Pause Game">
+          <svg class="btn-mini-svg" viewBox="0 0 20 20" aria-hidden="true">
+            <polygon points="5,3 8.5,3 8.5,17 5,17" fill="currentColor" />
+            <polygon points="11.5,3 15,3 15,17 11.5,17" fill="currentColor" />
+          </svg>
+          <span>Pause</span>
         </button>
       </div>
     </header>
 
-    <!-- Single-Screen Canvas Arena -->
-    <main id="arena-stage" class="arena-stage">
+    <!-- MIDDLE WORKSPACE: Left Territory HUD + Center Arena + Right Chutes HUD -->
+    <main id="arena-stage" class="arena-workspace">
+      <!-- LEFT HUD: Territory Capture Percentage & Required Territory Indicator -->
+      <aside id="hud-left" class="hud-side hud-left" aria-label="Territory Progress HUD">
+        <div class="side-panel-header">
+          <svg class="side-crystal-svg" viewBox="0 0 24 24" aria-hidden="true">
+            <polygon points="12,2 21,8 18,21 6,21 3,8" fill="#38f2d8" opacity="0.9" />
+            <polygon points="12,2 16,10 12,21 8,10" fill="#d6fff9" opacity="0.55" />
+          </svg>
+          <span class="side-panel-title">Territory</span>
+        </div>
+
+        <div class="side-stat-block">
+          <div class="side-stat-row">
+            <span class="hud-label">Captured</span>
+            <span id="hud-territory" class="hud-value hud-pct-big">0.0%</span>
+          </div>
+          <div class="hud-progress-track hud-progress-lg" title="Territory Captured vs Required Goal">
+            <div id="hud-territory-bar" class="hud-progress-fill territory-fill"></div>
+            <div id="hud-territory-target-mark" class="hud-target-marker" title="Required Threshold"></div>
+          </div>
+          <div class="side-stat-row">
+            <span class="hud-label">Required</span>
+            <span id="hud-required" class="hud-value hud-target-val">25%</span>
+          </div>
+        </div>
+
+        <div id="hud-goal-status" class="goal-status-pill">25.0% Needed</div>
+
+        <div class="side-objective-box">
+          <span class="hud-label">Chamber Objective</span>
+          <p id="hud-objective-text" class="side-objective-text">Capture 25% &amp; balance Azure/Ember</p>
+        </div>
+      </aside>
+
+      <!-- CENTER ARENA: Single-Screen Canvas + All Game Overlays -->
       <div id="canvas-frame" class="canvas-frame">
         <canvas id="game-canvas" width="1200" height="720" aria-label="Crystal Hollow Geode Arena"></canvas>
 
         <!-- State Overlay: Paused -->
         <section id="overlay-pause" class="game-overlay" aria-labelledby="pause-heading">
           <div class="overlay-panel compact-panel">
+            <div class="overlay-crest" aria-hidden="true">
+              <svg viewBox="0 0 48 48">
+                <polygon points="24,3 41,16 34,44 14,44 7,16" fill="none" stroke="#38f2d8" stroke-width="2.4" />
+                <polygon points="24,10 34,18 29,37 19,37 14,18" fill="rgba(56,242,216,0.22)" />
+              </svg>
+            </div>
             <p class="panel-eyebrow">Resonance Stabilized</p>
-            <h2 id="pause-heading" class="panel-title">Paused</h2>
-            <p id="pause-chamber-name" class="panel-desc">Chamber 01</p>
+            <h2 id="pause-heading" class="panel-title">Game Paused</h2>
+            <p id="pause-chamber-name" class="panel-desc">Chamber 01: Crystal Awakening</p>
+            <div class="pause-sound-row">
+              <button id="btn-pause-sfx" class="setting-toggle active" type="button">SFX: ON</button>
+              <button id="btn-pause-bgm" class="setting-toggle active" type="button">BGM: ON</button>
+            </div>
             <div class="panel-actions">
               <button id="btn-resume" class="primary-btn" type="button">Resume</button>
               <button id="btn-restart-level" class="secondary-btn" type="button">Restart Chamber</button>
@@ -90,11 +130,17 @@
           </div>
         </section>
 
-        <!-- State Overlay: Level Complete -->
+        <!-- State Overlay: Level Completion Screen -->
         <section id="overlay-level-complete" class="game-overlay" aria-labelledby="complete-heading">
           <div class="overlay-panel compact-panel">
-            <p class="panel-eyebrow">Geode Sealed</p>
-            <h2 id="complete-heading" class="panel-title">Chamber Stabilized</h2>
+            <div class="overlay-crest" aria-hidden="true">
+              <svg viewBox="0 0 48 48">
+                <polygon points="24,2 39,14 33,44 15,44 9,14" fill="rgba(56,242,216,0.26)" stroke="#72f7e4" stroke-width="2.2" />
+                <polyline points="17,25 22,30 32,19" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+            <p class="panel-eyebrow">Geode Chamber Sealed</p>
+            <h2 id="complete-heading" class="panel-title">Chamber Complete</h2>
             <div class="summary-grid">
               <div class="summary-stat">
                 <span class="summary-label">Captured</span>
@@ -116,12 +162,19 @@
           </div>
         </section>
 
-        <!-- State Overlay: Game Over / Victory -->
+        <!-- State Overlay: Game Over Screen -->
         <section id="overlay-gameover" class="game-overlay" aria-labelledby="gameover-heading">
-          <div class="overlay-panel compact-panel">
-            <p id="gameover-eyebrow" class="panel-eyebrow">Resonance Shattered</p>
+          <div class="overlay-panel compact-panel danger-panel">
+            <div class="overlay-crest" aria-hidden="true">
+              <svg viewBox="0 0 48 48">
+                <polygon points="24,3 39,15 33,44 15,44 9,15" fill="rgba(255,59,141,0.22)" stroke="#ff5e9c" stroke-width="2.2" />
+                <line x1="18" y1="18" x2="30" y2="30" stroke="#ffd6e8" stroke-width="2.6" stroke-linecap="round" />
+                <line x1="30" y1="18" x2="18" y2="30" stroke="#ffd6e8" stroke-width="2.6" stroke-linecap="round" />
+              </svg>
+            </div>
+            <p id="gameover-eyebrow" class="panel-eyebrow danger-eyebrow">Resonance Shattered</p>
             <h2 id="gameover-heading" class="panel-title">Wheel Fractured</h2>
-            <p id="gameover-desc" class="panel-desc">The crystal shards overwhelmed your boundary shield.</p>
+            <p id="gameover-desc" class="panel-desc">The crystal resonance overwhelmed your boundary wheel shields.</p>
             <div class="summary-grid">
               <div class="summary-stat">
                 <span class="summary-label">Chamber</span>
@@ -142,6 +195,112 @@
             </div>
           </div>
         </section>
+
+        <!-- State Overlay: Final Victory Screen -->
+        <section id="overlay-victory" class="game-overlay" aria-labelledby="victory-heading">
+          <div class="overlay-panel compact-panel victory-panel">
+            <div class="overlay-crest victory-crest" aria-hidden="true">
+              <svg viewBox="0 0 56 56">
+                <polygon points="28,3 45,15 39,50 17,50 11,15" fill="rgba(255,209,102,0.28)" stroke="#ffd166" stroke-width="2.4" />
+                <polygon points="28,11 38,20 33,42 23,42 18,20" fill="rgba(255,94,168,0.28)" stroke="#ffffff" stroke-width="1.5" />
+                <circle cx="28" cy="26" r="4" fill="#ffffff" />
+              </svg>
+            </div>
+            <p class="panel-eyebrow victory-eyebrow">The Geode Core Awakened</p>
+            <h2 id="victory-heading" class="panel-title victory-title">Hollow Mastered!</h2>
+            <p class="panel-desc">You sealed all seven crystalline chambers, aligned every Planimeter Array, and harmonized the Crystal Heart Core.</p>
+            <div class="summary-grid">
+              <div class="summary-stat">
+                <span class="summary-label">Chambers</span>
+                <span id="victory-chambers" class="summary-value">07 / 07</span>
+              </div>
+              <div class="summary-stat">
+                <span class="summary-label">Core Capture</span>
+                <span id="victory-capture" class="summary-value">80%</span>
+              </div>
+              <div class="summary-stat">
+                <span class="summary-label">Grand Score</span>
+                <span id="victory-score" class="summary-value">0</span>
+              </div>
+            </div>
+            <div class="panel-actions">
+              <button id="btn-victory-replay" class="primary-btn" type="button">Play Again</button>
+              <button id="btn-victory-menu" class="ghost-btn" type="button">Main Menu</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT HUD: Azure Chute Throughput, Ember Chute Throughput & Energy Balance Meter -->
+      <aside id="hud-right" class="hud-side hud-right" aria-label="Energy Chutes HUD">
+        <div class="side-panel-header">
+          <svg class="side-crystal-svg" viewBox="0 0 24 24" aria-hidden="true">
+            <polygon points="12,2 20,12 12,22 4,12" fill="#ffd166" opacity="0.92" />
+            <polygon points="12,2 20,12 12,12" fill="#38f2d8" opacity="0.7" />
+          </svg>
+          <span class="side-panel-title">Energy Chutes</span>
+        </div>
+
+        <div class="chute-meter-block" id="hud-chutes-card">
+          <div class="side-stat-row">
+            <span class="hud-label chute-a-label">Azure Chute</span>
+            <span id="hud-chute-a" class="hud-value chute-a-label">34%</span>
+          </div>
+          <div class="hud-progress-track">
+            <div id="hud-chute-a-bar" class="hud-progress-fill chute-a-fill"></div>
+          </div>
+          <div class="side-stat-row">
+            <span class="hud-label">Efficiency</span>
+            <span id="hud-eff-a" class="hud-eff-text chute-a-label">EFF 95%</span>
+          </div>
+        </div>
+
+        <div class="chute-meter-block">
+          <div class="side-stat-row">
+            <span class="hud-label chute-b-label">Ember Chute</span>
+            <span id="hud-chute-b" class="hud-value chute-b-label">34%</span>
+          </div>
+          <div class="hud-progress-track">
+            <div id="hud-chute-b-bar" class="hud-progress-fill chute-b-fill"></div>
+          </div>
+          <div class="side-stat-row">
+            <span class="hud-label">Efficiency</span>
+            <span id="hud-eff-b" class="hud-eff-text chute-b-label">EFF 95%</span>
+          </div>
+        </div>
+
+        <div class="balance-meter-box">
+          <div class="side-stat-row">
+            <span class="hud-label">Equilibrium</span>
+            <span id="hud-balance-badge" class="hud-balance-badge balanced">BALANCED</span>
+          </div>
+          <div class="balance-meter-track" title="Keep needle inside the glowing center green band">
+            <div class="balance-safe-zone"></div>
+            <div id="hud-balance-needle" class="balance-needle"></div>
+          </div>
+          <div class="side-stat-row">
+            <span class="chute-a-label hud-tiny">AZ</span>
+            <span id="hud-balance-delta" class="hud-tiny">&Delta; 0%</span>
+            <span class="chute-b-label hud-tiny">EM</span>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- BOTTOM HUD: Player Energy, Active Power-up Indicators, Short Control Instructions -->
+    <footer id="hud-bottom" class="hud-bottom" aria-label="Controls and Player Energy HUD">
+      <div class="hud-energy-group" title="Resonance Shields / Player Energy">
+        <span class="hud-label">Player Energy</span>
+        <div id="hud-lives" class="hud-lives" aria-label="3 shields remaining"></div>
+        <span id="hud-energy-count" class="hud-value hud-energy-num">3 / 3</span>
+      </div>
+
+      <div id="hud-powerups" class="hud-powerups" aria-label="Active Power-ups and Status">
+        <span class="powerup-idle-pill">No Active Modifiers</span>
+      </div>
+
+      <div class="hud-controls-hint">
+        <kbd>WASD</kbd> / <kbd>Arrows</kbd> Carve &bull; Return to Wall to Seal &bull; <kbd>Space</kbd>/<kbd>P</kbd> Pause &bull; <kbd>M</kbd> Sound
       </div>
 
       <!-- Responsive Touch Controls (shown on touch / narrow screens) -->
@@ -153,7 +312,7 @@
           <button class="touch-btn touch-right" data-dir="right" type="button" aria-label="Move Right">&#9654;</button>
         </div>
       </div>
-    </main>
+    </footer>
   </div>
 
   <!-- Full-Screen Fantasy Main Menu Experience -->
@@ -205,7 +364,7 @@
             </span>
             <span class="btn-text-group">
               <span class="btn-label">Play</span>
-              <span id="menu-active-chamber" class="btn-meta">Chamber 01 &bull; Amethyst Threshold</span>
+              <span id="menu-active-chamber" class="btn-meta">Chamber 01 &bull; Crystal Awakening</span>
             </span>
             <span class="btn-chevron" aria-hidden="true">&#10095;</span>
           </button>
@@ -252,7 +411,7 @@
             </span>
             <span class="btn-text-group">
               <span class="btn-label">Settings</span>
-              <span class="btn-meta">Audio, FX &amp; Wheel Speed</span>
+              <span class="btn-meta">Sound, Music, FX &amp; Speed</span>
             </span>
             <span class="btn-chevron" aria-hidden="true">&#10095;</span>
           </button>
@@ -301,11 +460,11 @@
           </article>
           <article class="howto-card">
             <h3>2. Balance Output Chutes</h3>
-            <p>Left-side captures feed the <strong>Azure Chute</strong>; right-side captures feed the <strong>Ember Chute</strong>. Avoid overcharging either chute to 100%, and keep them balanced to seal Chambers 2–7!</p>
+            <p>Left-side captures feed the <strong>Azure Chute</strong>; right-side captures feed the <strong>Ember Chute</strong>. Avoid overcharging either chute to 100%, and keep them balanced to seal every chamber!</p>
           </article>
           <article class="howto-card">
-            <h3>3. Dodge Resonant Shards</h3>
-            <p>Spinning magenta shards bounce across unclaimed space. If a shard touches your wheel or open trail, you lose a Resonance Shield.</p>
+            <h3>3. Dodge Shards &amp; Power Up</h3>
+            <p>Watch crystal warning glows before hazards strike! Gather floating Amethyst, Azure Speed, Emerald Heal, Golden Geode &amp; Prism Shield crystals along your path.</p>
           </article>
         </div>
         <div class="subpanel-footer">
@@ -313,19 +472,26 @@
         </div>
       </section>
 
-      <!-- Sub-View: Settings -->
+      <!-- Sub-View: Settings & Sound Controls -->
       <section id="menu-view-settings" class="menu-view menu-subpanel" aria-labelledby="settings-heading">
         <div class="subpanel-header">
           <h2 id="settings-heading" class="subpanel-title">Chamber Settings</h2>
-          <p class="subpanel-desc">Tune resonance audio, visual magic, and wheel responsiveness.</p>
+          <p class="subpanel-desc">Tune sound effects, fantasy ambience, visual magic, and wheel pace.</p>
         </div>
         <div class="settings-list">
           <div class="setting-row">
             <div>
               <strong>Crystal Sound Effects</strong>
-              <span>Procedural harmonic chimes &amp; shard impacts</span>
+              <span>Procedural harmonic chimes, pickups &amp; hazard warnings</span>
             </div>
             <button id="setting-sfx" class="setting-toggle active" type="button">ON</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Fantasy Background Music</strong>
+              <span>Magical Lydian crystal chime &amp; ambient cavern synth</span>
+            </div>
+            <button id="setting-music" class="setting-toggle active" type="button">ON</button>
           </div>
           <div class="setting-row">
             <div>
@@ -370,7 +536,7 @@
             <strong class="credit-name">HTML5 2D Canvas Renderer</strong>
           </div>
           <div class="credit-item">
-            <span class="credit-role">Harmonic Resonance Audio</span>
+            <span class="credit-role">Harmonic Music &amp; SFX</span>
             <strong class="credit-name">Web Audio Procedural Synth</strong>
           </div>
           <div class="credit-item">
