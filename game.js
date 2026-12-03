@@ -173,27 +173,34 @@ const LEVELS = [
   },
   {
     id: 2,
-    name: 'Turquoise Aqueduct',
-    gridCols: 48,
+    name: 'Amethyst Labyrinth',
+    gridCols: 46,
     gridRows: 30,
-    targetPercent: 72,
+    targetPercent: 35,
     shardCount: 6,
-    hazards: { guardian: 2, stationary: 2, rotating: 1, pulsating: 1 },
-    shardSpeed: 138,
+    hazards: { guardian: 2, stationary: 1, rotating: 2, pulsating: 1 },
+    shardSpeed: 132,
     nodeCount: 5,
-    ambientChuteRate: 0.8,
+    ambientChuteRate: 0.72,
     requiresBalance: true,
-    balanceTolerance: 28,
-    objective: { type: 'balanced', label: 'Capture 72% with Azure & Ember balanced' },
-    accentColor: '#38f2d8',
+    balanceTolerance: 26,
+    layout: 'amethyst_labyrinth',
+    magentaTrail: true,
+    objective: { type: 'balanced', label: 'Capture 35% through crystal maze with chutes balanced' },
+    accentColor: '#e879f9',
     environment: {
-      bgInner: '#16466b',
-      bgMid: '#122f52',
-      bgOuter: '#0b1c36',
-      poolColors: ['rgba(6, 214, 160, 0.22)', 'rgba(56, 189, 248, 0.22)', 'rgba(114, 239, 221, 0.18)', 'rgba(255, 183, 3, 0.14)'],
-      unclaimedA: '#153859',
-      unclaimedB: '#1a4266',
-      crystalHues: ['#06d6a0', '#00d4ff', '#72efdd', '#38bdf8']
+      bgInner: '#361859',
+      bgMid: '#241042',
+      bgOuter: '#140928',
+      poolColors: [
+        'rgba(232, 121, 249, 0.25)',
+        'rgba(244, 114, 182, 0.24)',
+        'rgba(168, 85, 247, 0.22)',
+        'rgba(217, 70, 239, 0.16)'
+      ],
+      unclaimedA: '#23133d',
+      unclaimedB: '#2b1749',
+      crystalHues: ['#e879f9', '#f472b6', '#c084fc', '#fb7185']
     }
   },
   {
@@ -435,6 +442,7 @@ function createGameState() {
     score: 0,
     lives: CONFIG.INITIAL_LIVES,
     capturedCells: 0,
+    initialCapturedInterior: 0,
     totalInteriorCells: (CONFIG.GRID_COLS - 2) * (CONFIG.GRID_ROWS - 2),
     capturedPercent: 0,
     bestPercentThisRun: 0,
@@ -786,7 +794,7 @@ const LevelManager = {
     state.tutorial = { hasMoved: false, hasStartedTrail: false, hasCapturedOnce: false };
     state.completingTimer = 0;
 
-    this.initGrid(state);
+    this.initGrid(state, level);
     this.resetPlayer(state);
     this.initChutes(state);
     this.initPlanimeterArrays(state, level);
@@ -803,7 +811,7 @@ const LevelManager = {
     InputHandler.reset();
   },
 
-  initGrid(state) {
+  initGrid(state, level) {
     state.grid.fill(CELL_TYPE.UNCLAIMED);
     for (let y = 0; y < CONFIG.GRID_ROWS; y++) {
       for (let x = 0; x < CONFIG.GRID_COLS; x++) {
@@ -812,6 +820,48 @@ const LevelManager = {
         }
       }
     }
+
+    let prebuiltInterior = 0;
+    if (level && level.layout === 'amethyst_labyrinth') {
+      const placeWall = (gx, gy) => {
+        if (gx <= 0 || gx >= CONFIG.GRID_COLS - 1 || gy <= 0 || gy >= CONFIG.GRID_ROWS - 1) return;
+        const idx = this.gridIndex(gx, gy);
+        if (state.grid[idx] !== CELL_TYPE.CAPTURED) {
+          state.grid[idx] = CELL_TYPE.CAPTURED;
+          prebuiltInterior++;
+        }
+      };
+
+      // Symmetric amethyst crystal maze ribs forming fair, navigable narrow paths
+      for (let y = 4; y <= 10; y++) {
+        placeWall(12, y);
+        placeWall(33, y);
+      }
+      for (let y = 19; y <= 25; y++) {
+        placeWall(12, y);
+        placeWall(33, y);
+      }
+      for (let x = 16; x <= 20; x++) {
+        placeWall(x, 8);
+        placeWall(x, 21);
+      }
+      for (let x = 25; x <= 29; x++) {
+        placeWall(x, 8);
+        placeWall(x, 21);
+      }
+      for (let x = 4; x <= 8; x++) {
+        placeWall(x, 14);
+      }
+      for (let x = 37; x <= 41; x++) {
+        placeWall(x, 14);
+      }
+    }
+
+    state.initialCapturedInterior = prebuiltInterior;
+    state.totalInteriorCells = Math.max(
+      1,
+      (CONFIG.GRID_COLS - 2) * (CONFIG.GRID_ROWS - 2) - prebuiltInterior
+    );
     state.trailCells = [];
     state.capturedCells = 0;
     state.capturedPercent = 0;
@@ -1002,17 +1052,23 @@ const LevelManager = {
     });
   },
 
-  pickHazardPosition(existing, minDist = 85) {
+  pickHazardPosition(existing, minDist = 85, state = null) {
     const padX = CONFIG.CELL_SIZE * 6;
     const padY = CONFIG.CELL_SIZE * 5;
     let x = CONFIG.ARENA_X + CONFIG.ARENA_WIDTH * 0.5;
     let y = CONFIG.ARENA_Y + CONFIG.ARENA_HEIGHT * 0.5;
 
-    for (let attempt = 0; attempt < 30; attempt++) {
-      x = CONFIG.ARENA_X + padX + Math.random() * (CONFIG.ARENA_WIDTH - padX * 2);
-      y = CONFIG.ARENA_Y + padY + Math.random() * (CONFIG.ARENA_HEIGHT - padY * 2);
-      const tooClose = existing.some((h) => Math.hypot(h.x - x, h.y - y) < minDist);
-      if (!tooClose) break;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const candX = CONFIG.ARENA_X + padX + Math.random() * (CONFIG.ARENA_WIDTH - padX * 2);
+      const candY = CONFIG.ARENA_Y + padY + Math.random() * (CONFIG.ARENA_HEIGHT - padY * 2);
+      const tooClose = existing.some((h) => Math.hypot(h.x - candX, h.y - candY) < minDist);
+      if (tooClose) continue;
+      if (state && CollisionSystem.checkShardAgainstCaptured(state, candX, candY, 24)) {
+        continue;
+      }
+      x = candX;
+      y = candY;
+      break;
     }
     return { x, y };
   },
@@ -1022,7 +1078,7 @@ const LevelManager = {
     const cfg = level.hazards || { guardian: level.shardCount, stationary: 0, rotating: 0, pulsating: 0 };
 
     const createHazard = (type, index) => {
-      const pos = this.pickHazardPosition(state.shards, type === HAZARD_TYPE.GUARDIAN ? 95 : 88);
+      const pos = this.pickHazardPosition(state.shards, type === HAZARD_TYPE.GUARDIAN ? 95 : 88, state);
       const angle = Math.PI * 0.25 + (index * Math.PI) / 2 + (Math.random() - 0.5) * 0.45;
       const speed = level.shardSpeed * (0.92 + Math.random() * 0.16);
       const phaseOffset = (index * 0.65) % 1.8;
@@ -1638,7 +1694,7 @@ const UpdateSystem = {
       });
     }
 
-    // 3. Recalculate exact captured territory percentage
+    // 3. Recalculate exact captured territory percentage (net of pre-built maze ribs)
     let interiorCaptured = 0;
     for (let y = 1; y < CONFIG.GRID_ROWS - 1; y++) {
       for (let x = 1; x < CONFIG.GRID_COLS - 1; x++) {
@@ -1647,8 +1703,9 @@ const UpdateSystem = {
         }
       }
     }
-    state.capturedCells = interiorCaptured;
-    state.capturedPercent = (interiorCaptured / state.totalInteriorCells) * 100;
+    const netCaptured = Math.max(0, interiorCaptured - (state.initialCapturedInterior || 0));
+    state.capturedCells = netCaptured;
+    state.capturedPercent = (netCaptured / state.totalInteriorCells) * 100;
     state.bestPercentThisRun = Math.max(state.bestPercentThisRun, state.capturedPercent);
     state.dirtyTerritory = true;
 
@@ -2481,6 +2538,15 @@ const BoundaryWheelSystem = {
       wakeRgba: '255, 112, 217',
       tileFill: 'rgba(217, 70, 239, 0.48)',
       segmentAlt: '#c084fc'
+    },
+    magenta: {
+      tier: 'AMETHYST',
+      line: '#f472d0',
+      glow: '#e879f9',
+      core: '#ffe8fa',
+      wakeRgba: '244, 114, 208',
+      tileFill: 'rgba(232, 121, 249, 0.46)',
+      segmentAlt: '#f9a8d4'
     }
   },
 
@@ -2488,7 +2554,9 @@ const BoundaryWheelSystem = {
     const az = state.chutes.azure.charge;
     const em = state.chutes.ember.charge;
     const avg = (az + em) * 0.5;
+    const level = LEVELS[state.currentLevelIndex];
     if (az >= 84 || em >= 84 || state.chutes.imbalanceDiff > 32) return this.ENERGY_TIERS.prism;
+    if (level && level.magentaTrail) return this.ENERGY_TIERS.magenta;
     if (avg >= 55) return this.ENERGY_TIERS.solar;
     if (avg >= 38) return this.ENERGY_TIERS.harmonic;
     return this.ENERGY_TIERS.calm;
@@ -2801,10 +2869,11 @@ const RenderSystem = {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    // 1. Bright Colourful Geode Cave Backdrop + Decorative Crystal Formations
+    // 1. Bright Colourful Geode Cave Backdrop + Animated Cave Wall Waves
     ctx.drawImage(this.caveCache, 0, 0);
+    this.renderAnimatedCaveWalls(ctx, state);
 
-    // 2. Ambient floating bioluminescent motes & gentle rim floating crystals
+    // 2. Ambient floating bioluminescent motes & gentle rim rotating amethyst/cave crystals
     this.renderAmbientMotes(ctx, state);
     this.renderFloatingCaveCrystals(ctx, state);
 
@@ -2924,25 +2993,84 @@ const RenderSystem = {
     ctx.restore();
   },
 
+  renderAnimatedCaveWalls(ctx, state) {
+    const level = LEVELS[state.currentLevelIndex];
+    const t = state.elapsedTime;
+    const w = CONFIG.CANVAS_WIDTH;
+    const h = CONFIG.CANVAS_HEIGHT;
+    const isAmethyst = level && (level.layout === 'amethyst_labyrinth' || level.magentaTrail);
+    const waveColor = isAmethyst ? 'rgba(232, 121, 249, 0.22)' : 'rgba(94, 247, 226, 0.14)';
+    const altColor = isAmethyst ? 'rgba(244, 114, 182, 0.18)' : 'rgba(183, 140, 255, 0.12)';
+
+    ctx.save();
+    ctx.lineWidth = isAmethyst ? 2.2 : 1.5;
+
+    // Animated energy waves rippling along top & bottom cavern walls
+    for (let band = 0; band < 2; band++) {
+      ctx.strokeStyle = band === 0 ? waveColor : altColor;
+      const baseY = band === 0 ? 22 : h - 22;
+      const dir = band === 0 ? 1 : -1;
+      ctx.beginPath();
+      for (let x = 60; x <= w - 60; x += 28) {
+        const y = baseY + Math.sin(x * 0.015 + t * (1.8 + band * 0.5) * dir) * 7;
+        if (x === 60) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // Pulsing cavern perimeter aura around the maze frame
+    const glowAlpha = (isAmethyst ? 0.26 : 0.15) + 0.1 * Math.sin(t * 2.3);
+    ctx.strokeStyle = level && level.accentColor ? level.accentColor : '#5ffbf1';
+    ctx.globalAlpha = glowAlpha;
+    ctx.lineWidth = isAmethyst ? 2.8 : 2;
+    this.drawRoundedTilePath(
+      ctx,
+      CONFIG.ARENA_X - 9,
+      CONFIG.ARENA_Y - 9,
+      CONFIG.ARENA_WIDTH + 18,
+      CONFIG.ARENA_HEIGHT + 18,
+      12
+    );
+    ctx.stroke();
+    ctx.restore();
+  },
+
   renderFloatingCaveCrystals(ctx, state) {
     const level = LEVELS[state.currentLevelIndex];
     const hues = (level && level.environment && level.environment.crystalHues) || ['#2ef2d8', '#c4b5fd'];
-    const spots = [
-      { x: 185, y: 36, s: 7.5, p: 0.2 },
-      { x: 1015, y: 36, s: 8.0, p: 1.8 },
-      { x: 185, y: 684, s: 7.5, p: 3.1 },
-      { x: 1015, y: 684, s: 8.0, p: 4.5 }
-    ];
+    const isAmethyst = level && (level.layout === 'amethyst_labyrinth' || level.magentaTrail);
+    const spots = isAmethyst
+      ? [
+          { x: 185, y: 36, s: 10.5, p: 0.2 },
+          { x: 460, y: 28, s: 8.5, p: 1.1 },
+          { x: 740, y: 28, s: 8.5, p: 2.0 },
+          { x: 1015, y: 36, s: 10.5, p: 1.8 },
+          { x: 185, y: 684, s: 10.5, p: 3.1 },
+          { x: 460, y: 692, s: 8.5, p: 3.9 },
+          { x: 740, y: 692, s: 8.5, p: 4.9 },
+          { x: 1015, y: 684, s: 10.5, p: 4.5 }
+        ]
+      : [
+          { x: 185, y: 36, s: 7.5, p: 0.2 },
+          { x: 1015, y: 36, s: 8.0, p: 1.8 },
+          { x: 185, y: 684, s: 7.5, p: 3.1 },
+          { x: 1015, y: 684, s: 8.0, p: 4.5 }
+        ];
     for (let i = 0; i < spots.length; i++) {
       const sp = spots[i];
       const bob = Math.sin(state.elapsedTime * 2.2 + sp.p) * 4;
       const hue = hues[i % hues.length];
       ctx.save();
       ctx.translate(sp.x, sp.y + bob);
-      ctx.rotate(Math.sin(state.elapsedTime * 0.9 + sp.p) * 0.25);
-      ctx.globalAlpha = 0.72;
+      ctx.rotate(
+        isAmethyst
+          ? state.elapsedTime * (i % 2 === 0 ? 1.15 : -1.05) + sp.p
+          : Math.sin(state.elapsedTime * 0.9 + sp.p) * 0.25
+      );
+      ctx.globalAlpha = isAmethyst ? 0.85 : 0.72;
       ctx.shadowColor = hue;
-      ctx.shadowBlur = 14;
+      ctx.shadowBlur = isAmethyst ? 18 : 14;
       ctx.fillStyle = hue;
       ctx.beginPath();
       ctx.moveTo(0, -sp.s);
@@ -2951,6 +3079,17 @@ const RenderSystem = {
       ctx.lineTo(-sp.s * 0.55, 0);
       ctx.closePath();
       ctx.fill();
+
+      if (isAmethyst) {
+        ctx.fillStyle = 'rgba(255, 240, 252, 0.78)';
+        ctx.beginPath();
+        ctx.moveTo(0, -sp.s * 0.55);
+        ctx.lineTo(sp.s * 0.26, 0);
+        ctx.lineTo(0, sp.s * 0.55);
+        ctx.lineTo(-sp.s * 0.26, 0);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
     }
   },
